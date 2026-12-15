@@ -1,0 +1,785 @@
+:root {
+  --navy:#123d7a; --blue:#1769d2; --blue-soft:#eaf2ff;
+  --green:#159653; --green-soft:#e8f8ef; --orange:#e99118;
+  --orange-soft:#fff3df; --purple:#7651c8; --purple-soft:#f1eaff;
+  --ink:#172b4d; --muted:#718096; --line:#e5ebf3;
+  --bg:#f4f7fc; --card:#fff; --danger:#d94343;
+  font-family:Vazirmatn,Tahoma,Arial,sans-serif;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:inherit}
+button,input{font:inherit}
+button{cursor:pointer}
+.app-shell{max-width:760px;min-height:100dvh;margin:auto;background:var(--bg);padding-bottom:88px}
+.topbar{background:linear-gradient(125deg,#0d3470,#1769d2);color:#fff;padding:22px 20px 26px;border-radius:0 0 28px 28px;box-shadow:0 8px 24px #123d7a20}
+.topbar-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.brand{display:flex;align-items:center;gap:12px}
+.brand-mark{width:54px;height:54px;border:2px solid #fff;border-radius:50%;display:grid;place-items:center;background:#ffffff18;font-size:27px}
+.brand h1{font-size:18px;margin:0;font-weight:800}
+.brand p{font-size:11px;margin:3px 0 0;color:#dbeafe;line-height:1.7}
+.icon-button{border:0;background:#ffffff20;color:#fff;border-radius:12px;width:42px;height:42px;font-size:21px}
+.content{padding:18px 16px}
+.welcome{font-size:14px;color:var(--muted);margin:0 2px 14px}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.stat-card{border-radius:20px;padding:16px;min-height:112px;border:1px solid transparent}
+.stat-card .symbol{font-size:25px}
+.stat-card .number{font-size:25px;font-weight:800;margin:5px 0 0}
+.stat-card .caption{font-size:12px;font-weight:600}
+.stat-blue{background:var(--blue-soft);border-color:#c9ddff;color:#1556a8}
+.stat-green{background:var(--green-soft);border-color:#c6efd7;color:#117a43}
+.stat-orange{background:var(--orange-soft);border-color:#ffe0ad;color:#a95e00}
+.stat-purple{background:var(--purple-soft);border-color:#dfd0ff;color:#6240ad}
+.section-title{font-size:16px;font-weight:800;margin:22px 2px 10px}
+.attendance-card{background:#fff;border:1px solid #cfe0fa;border-radius:22px;padding:17px;box-shadow:0 5px 18px #173c7010}
+.attendance-card h2{font-size:19px;margin:0 0 5px}
+.attendance-card p{font-size:12px;color:var(--muted);margin:0 0 14px}
+.primary-button{width:100%;border:0;border-radius:15px;padding:14px 16px;background:linear-gradient(110deg,#0f56bd,#1979ed);color:white;font-weight:800;font-size:16px}
+.primary-button:active{transform:scale(.99)}
+.class-list{display:grid;gap:9px}
+.class-item{display:flex;justify-content:space-between;align-items:center;gap:12px;background:#fff;border:1px solid var(--line);border-radius:15px;padding:13px}
+.class-item strong{font-size:14px}
+.class-item small{display:block;color:var(--muted);font-size:11px;margin-top:4px}
+.status{white-space:nowrap;background:var(--green-soft);color:#117a43;border-radius:30px;padding:6px 10px;font-size:11px}
+.quick-links{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.quick-link{border:1px solid var(--line);border-radius:16px;padding:16px;background:#fff;text-align:right;font-weight:700;color:var(--ink)}
+.quick-link span{display:block;font-size:23px;margin-bottom:5px}
+.bottom-nav{position:-webkit-sticky;position:fixed!important;bottom:0!important;left:0;right:0;margin-left:auto;margin-right:auto;transform:none!important;width:min(760px,100%);display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding:9px 6px calc(9px + env(safe-area-inset-bottom,0px));background:#ffffffed;backdrop-filter:blur(12px);border-top:1px solid var(--line);z-index:2147483000;isolation:isolate;contain:layout paint}
+.nav-item{border:0;background:transparent;color:#697891;font-size:10px;font-weight:600;padding:5px 2px;border-radius:12px}
+.nav-item .nav-icon{display:block;font-size:20px;margin-bottom:2px}
+.nav-item.active{color:var(--blue);background:#edf4ff}
+.panel{background:#fff;border:1px solid var(--line);border-radius:18px;padding:17px;margin-bottom:12px}
+.panel h2{font-size:17px;margin:0 0 8px}
+.panel p{font-size:13px;color:var(--muted);line-height:1.9;margin:0}
+.form-card{max-width:460px;margin:8vh auto;padding:24px 20px;background:#fff;border:1px solid var(--line);border-radius:24px;box-shadow:0 12px 36px #173c7012}
+.form-logo{width:76px;height:76px;border-radius:50%;margin:0 auto 14px;background:var(--blue-soft);display:grid;place-items:center;font-size:38px;border:2px solid #b9d4ff}
+.form-card h1{text-align:center;font-size:20px;margin:0}
+.form-card .sub{text-align:center;color:var(--muted);font-size:12px;margin:6px 0 22px}
+.field{display:block;margin:13px 0}
+.field span{display:block;font-size:12px;font-weight:700;margin-bottom:7px}
+.field input{width:100%;border:1px solid #d9e1ec;border-radius:12px;padding:13px;background:#fbfcff;outline:none}
+.field input:focus{border-color:var(--blue);box-shadow:0 0 0 3px #1769d21a}
+.form-error{color:var(--danger);font-size:12px;min-height:20px;margin:8px 0}
+.secondary-button{width:100%;border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:13px;padding:12px;margin-top:9px;font-weight:700}
+.page-heading{display:flex;align-items:center;justify-content:space-between;margin:2px 0 16px}
+.page-heading h2{font-size:20px;margin:0}
+.muted-note{font-size:12px;color:var(--muted);line-height:1.9}
+.empty-state{text-align:center;padding:28px 12px;color:var(--muted)}
+.loading{text-align:center;padding:40px;color:var(--muted)}
+@media(min-width:600px){.stats{grid-template-columns:repeat(3,minmax(0,1fr))}.content{padding:22px}.topbar{padding:26px 24px 30px}}
+
+.small-primary{border:0;background:var(--blue);color:#fff;border-radius:12px;padding:10px 13px;font-weight:800;font-size:13px;white-space:nowrap}
+.student-tools{background:#fff;border:1px solid var(--line);border-radius:17px;padding:12px;margin-bottom:14px}
+.search-input{width:100%;border:1px solid #dce4ef;background:#f9fbff;border-radius:12px;padding:12px 13px;outline:none}
+.search-input:focus{border-color:var(--blue)}
+.student-toolbar{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px}
+.filter-select{min-width:0;flex:1;border:1px solid var(--line);background:#fff;border-radius:10px;padding:9px;font-size:12px}
+.view-toggle{display:flex;background:#f0f3f8;border-radius:10px;padding:3px}
+.view-toggle button{border:0;background:transparent;padding:7px 10px;border-radius:8px;font-size:11px;color:var(--muted)}
+.view-toggle button.selected{background:#fff;color:var(--blue);box-shadow:0 1px 4px #00000012;font-weight:800}
+.student-card-grid{display:grid;grid-template-columns:1fr;gap:9px}
+.student-card{display:flex;align-items:center;gap:11px;background:#fff;border:1px solid var(--line);border-radius:15px;padding:12px}
+.student-avatar{width:45px;height:45px;flex:0 0 45px;border-radius:15px;background:var(--blue-soft);color:var(--blue);display:grid;place-items:center;font-size:21px;font-weight:800}
+.student-main{min-width:0;flex:1}
+.student-main strong{display:block;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.student-main small{display:block;font-size:10px;color:var(--muted);margin-top:3px}
+.more-action{border:0;background:#f1f5fa;border-radius:10px;width:35px;height:35px;color:var(--navy);font-size:21px}
+.text-action{border:0;background:var(--blue-soft);color:var(--blue);border-radius:8px;padding:6px 9px;font-size:11px;font-weight:700}
+.student-table-wrap{overflow-x:auto;background:#fff;border:1px solid var(--line);border-radius:14px}
+.student-table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:12px}
+.student-table th,.student-table td{padding:11px 9px;text-align:right;border-bottom:1px solid var(--line)}
+.student-table th{background:#f7f9fc;color:var(--muted);font-weight:700}
+.student-form{padding:14px}
+.form-grid{display:grid;grid-template-columns:1fr;gap:0}
+.field b{color:var(--danger)}
+.field textarea,.field select{width:100%;border:1px solid #d9e1ec;border-radius:12px;padding:12px;background:#fbfcff;font:inherit;resize:vertical}
+.student-code-label{background:var(--blue-soft);color:var(--navy);padding:10px 12px;border-radius:11px;font-size:13px;margin-bottom:10px}
+.duplicate-notice{background:#fff5df;border:1px solid #f2d59e;color:#80520b;border-radius:12px;padding:12px;font-size:12px;line-height:1.9;margin:12px 0}
+.duplicate-notice small{color:#8a6a32}
+.back-button{border:0;background:#eef3fa;color:var(--navy);border-radius:10px;padding:8px 12px;font-size:12px}
+@media(min-width:560px){.student-card-grid{grid-template-columns:1fr 1fr}.form-grid{grid-template-columns:1fr 1fr;column-gap:12px}}
+
+/* Academy management and backup tools */
+.day-checks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;background:#f8faff;border:1px solid var(--line);border-radius:12px;padding:12px}
+.day-checks label{font-size:12px;display:flex;align-items:center;gap:6px}
+.day-checks input{accent-color:var(--blue);width:17px;height:17px}
+.record-list{display:grid;gap:9px;margin-top:12px}
+.record-row{display:flex;flex-direction:column;gap:5px;padding:11px;border:1px solid var(--line);border-radius:12px;background:#fbfcff}
+.record-row strong{font-size:13px}
+.record-row small{font-size:11px;color:var(--muted);line-height:1.8}
+.record-row .text-action{align-self:flex-start;margin-top:3px}
+.field input[type="file"]{padding:9px;background:#fff}
+button:disabled{opacity:.55;cursor:not-allowed}
+
+
+/* Version 2.4: management record actions */
+.form-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.form-actions .secondary-button{width:auto;margin-top:0;padding:10px 13px;font-size:12px}
+.record-actions{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin-top:4px}
+.record-actions .text-action{align-self:auto;margin-top:0}
+.danger-action{background:#fff0f0;color:#b42318}
+
+/* Version 2.5: student enrollment controls */
+.student-card{flex-wrap:wrap}
+.student-card-actions{display:flex;align-items:center;gap:7px;margin-right:auto}
+.student-card-actions .text-action{white-space:nowrap}
+
+/* Multi-shift enrollment form */
+.enrollment-shift-rows{margin:8px 0 10px}
+.enrollment-shift-list{display:grid;grid-template-columns:1fr;gap:8px}
+.enrollment-shift-option{display:flex;align-items:center;gap:10px;padding:12px;border:1px solid #dce4ef;border-radius:12px;background:#fbfcff;cursor:pointer;min-height:46px}
+.enrollment-shift-option input{width:19px;height:19px;accent-color:var(--blue);flex:0 0 auto}
+.enrollment-shift-option span{font-size:13px;line-height:1.8}
+#addEnrollmentShift{margin-top:4px}
+#selectedShiftCount{margin-top:8px}
+
+/* Version 2.7: shift roster view */
+/* Version 2.8: attendance session management */
+.shift-roster-picker{display:grid;grid-template-columns:1fr;gap:8px}
+.shift-roster-option{display:flex;flex-direction:column;align-items:flex-start;gap:5px;text-align:right;width:100%;padding:12px;border:1px solid var(--line);border-radius:13px;background:#fbfcff;color:var(--ink)}
+.shift-roster-option strong{font-size:13px;line-height:1.7}
+.shift-roster-option small{font-size:11px;color:var(--muted)}
+.shift-roster-option.selected{border-color:var(--blue);background:var(--blue-soft);box-shadow:0 0 0 2px #1769d21a}
+.roster-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.roster-heading h2{margin:0;font-size:16px}
+.roster-heading p{margin:4px 0 0}
+.roster-count{white-space:nowrap;background:var(--green-soft,#e9f8ef);color:#167447;border-radius:999px;padding:7px 10px;font-size:12px;font-weight:800}
+.roster-list{display:grid;gap:8px;margin:14px 0}
+.roster-student{display:flex;align-items:center;gap:10px;padding:11px;border:1px solid var(--line);border-radius:12px;background:#fbfcff}
+.roster-index{width:30px;height:30px;display:grid;place-items:center;border-radius:10px;background:var(--blue-soft);color:var(--blue);font-size:12px;font-weight:800;flex:0 0 auto}
+.roster-student-main{min-width:0;display:flex;flex-direction:column;gap:4px}
+.roster-student-main strong{font-size:13px}
+.roster-student-main small{font-size:11px;color:var(--muted)}
+@media(min-width:560px){.shift-roster-picker{grid-template-columns:1fr 1fr}}
+
+
+/* Attendance session controls (v2.8) */
+.attendance-actions, .attendance-add-actions { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0; }
+.attendance-actions > button, .attendance-add-actions > button { flex:1 1 145px; min-height:46px; }
+.attendance-student { align-items:flex-start; flex-wrap:wrap; }
+.attendance-row-actions { display:flex; flex-wrap:wrap; gap:4px; width:100%; padding-right:42px; }
+.attendance-row-actions .text-action { padding:6px 9px; border-radius:8px; background:#eef3f9; }
+.attendance-status { display:inline-block; margin-top:5px; padding:3px 8px; border-radius:20px; font-size:12px; background:#eef1f5; color:#566273; }
+.attendance-status.present { background:#e2f5e9; color:#167443; }
+.attendance-status.absent { background:#fde8e7; color:#b42318; }
+.attendance-status.excused { background:#fff2d8; color:#946200; }
+.attendance-status.late { background:#e8edff; color:#3448a5; }
+.attendance-status.makeup { background:#e6f3ff; color:#17649a; }
+.attendance-status.guest { background:#f1eaff; color:#6941a5; }
+@media (min-width:650px) { .attendance-student { flex-wrap:nowrap; } .attendance-row-actions { width:auto; margin-right:auto; padding-right:0; } }
+
+
+/* Touch-friendly guest / makeup selection */
+.attendance-modal-backdrop{position:fixed;inset:0;z-index:1000;background:rgba(12,24,42,.58);display:flex;align-items:center;justify-content:center;padding:14px}
+.attendance-modal{width:min(100%,520px);max-height:min(88vh,760px);overflow:auto;background:var(--panel,#fff);color:var(--text,#203047);border-radius:20px;padding:18px;box-shadow:0 18px 60px rgba(0,0,0,.25)}
+.attendance-modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.attendance-modal-head h3{margin:0;font-size:1.08rem}
+.attendance-modal .icon-button{width:42px;height:42px;border:0;border-radius:12px;background:var(--surface,#f0f3f8);font-size:25px;cursor:pointer}
+.attendance-modal .field-input{width:100%;min-height:48px;border:1px solid var(--border,#dce3ec);border-radius:12px;padding:10px 13px;margin:8px 0 12px;font:inherit;background:var(--surface,#fff);color:inherit}
+.attendance-candidate-list{display:grid;gap:9px}
+.attendance-candidate{width:100%;min-height:66px;text-align:right;display:grid;grid-template-columns:1fr auto;gap:4px 10px;padding:12px;border:1px solid var(--border,#dce3ec);border-radius:14px;background:var(--surface,#f8fafc);color:inherit;cursor:pointer;font:inherit}
+.attendance-candidate strong{font-size:.96rem}.attendance-candidate small{grid-column:1;color:var(--muted,#697789)}.attendance-candidate span{grid-column:2;grid-row:1/3;align-self:center;color:var(--primary,#2865c7);font-size:.85rem}
+.attendance-candidate[hidden]{display:none}
+.selected-student-chip{padding:12px;border-radius:12px;background:var(--surface,#f1f5f9);margin-bottom:12px;font-weight:700}
+.attendance-choice-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.attendance-choice{min-height:104px;border:1px solid var(--border,#dce3ec);border-radius:15px;background:var(--surface,#f8fafc);color:inherit;padding:14px;text-align:right;display:flex;flex-direction:column;justify-content:center;gap:8px;cursor:pointer;font:inherit}
+.attendance-choice strong{font-size:1rem}.attendance-choice small{color:var(--muted,#697789);line-height:1.6}
+.attendance-back{width:100%;margin-top:12px;min-height:46px}
+.attendance-modal-step{margin-top:12px}
+.attendance-modal-step .field{display:grid;gap:7px;margin:10px 0}
+.attendance-modal-step input{width:100%;min-height:50px;border:1px solid var(--border,#dce3ec);border-radius:12px;padding:12px;font:inherit}
+@media(max-width:380px){.attendance-choice-grid{grid-template-columns:1fr}.attendance-modal{padding:14px}}
+
+
+/* Version 2.11: today's shift cards and scheduled-session date selector */
+.today-shifts-panel{margin-top:16px}
+.today-shifts-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.today-shifts-heading h2{margin:0 0 4px}
+.today-shift-list{display:grid;gap:10px;margin-bottom:14px}
+.today-shift-card{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px;border:1px solid var(--border,#dce3ec);border-radius:15px;background:var(--surface,#f8fafc)}
+.today-shift-info{display:grid;gap:4px;min-width:0}
+.today-shift-info strong{font-size:1.02rem;color:var(--text,#203047)}
+.today-shift-info span{font-size:.9rem}
+.today-shift-info small{font-size:.78rem;color:var(--muted,#697789)}
+.today-shift-card .small-primary{min-width:108px;min-height:44px;flex:0 0 auto}
+.date-session-select{width:100%;min-height:50px;border:1px solid var(--border,#dce3ec);border-radius:12px;padding:10px 12px;background:var(--surface,#fff);color:var(--text,#203047);font:inherit}
+@media(max-width:420px){.today-shift-card{align-items:stretch;flex-direction:column}.today-shift-card .small-primary{width:100%}}
+
+
+/* Version 2.12: finance module */
+.finance-month-panel .field{margin-top:0}
+.finance-month-panel select{width:100%;border:1px solid #d9e1ec;border-radius:12px;padding:13px;background:#fbfcff;font:inherit}
+.finance-stats{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-bottom:13px}
+.finance-stat{min-width:0;background:#fff;border:1px solid var(--line);border-radius:15px;padding:12px}
+.finance-stat small{display:block;color:var(--muted);font-size:11px;line-height:1.7}
+.finance-stat strong{display:block;font-size:14px;line-height:1.8;margin-top:5px;overflow-wrap:anywhere}
+.finance-record b{color:var(--danger)}
+.finance-footnote{padding:0 4px 12px;line-height:2}
+@media(min-width:600px){.finance-stats{grid-template-columns:repeat(4,minmax(0,1fr))}.finance-stat strong{font-size:16px}}
+
+/* Version 2.13: reversible student profile workspace */
+.student-heading-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.student-heading-actions .secondary-button{min-height:42px;font-size:12px;padding:8px 11px}
+.profile-identity{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.profile-identity h2{margin:0 0 5px}
+.profile-summary-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:12px 0}
+.profile-section-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.profile-section-head h2{margin:0}
+.profile-summary-grid .finance-stat strong{font-size:13px}
+@media(max-width:480px){.student-heading-actions{width:100%;justify-content:stretch}.student-heading-actions button{flex:1}.profile-summary-grid{grid-template-columns:1fr 1fr}.profile-summary-grid .finance-stat:last-child{grid-column:1/-1}}
+
+/* Group enrollment picker */
+.bulk-student-picker{margin:8px 0 12px}
+.bulk-student-dropdown{position:relative;border:1px solid #cfd9e8;border-radius:12px;background:#fff;z-index:5}
+.bulk-student-dropdown>summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 15px;font-weight:700;color:#24344d}
+.bulk-student-dropdown>summary::-webkit-details-marker{display:none}
+.bulk-chevron{font-size:20px;color:#64748b}
+.bulk-student-menu{padding:10px;border-top:1px solid #e5eaf1;max-height:360px;overflow:auto}
+.bulk-student-menu .search-input{width:100%;box-sizing:border-box;margin-bottom:8px}
+.bulk-student-actions{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:4px 2px 8px}
+.bulk-student-options{display:grid;gap:6px}
+.bulk-student-option{display:flex;align-items:center;gap:10px;padding:9px 10px;border:1px solid #e4eaf2;border-radius:10px;background:#fbfcfe;cursor:pointer;min-height:42px}
+.bulk-student-option input{width:18px;height:18px;accent-color:var(--blue);flex:0 0 auto}
+.bulk-student-name{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
+.bulk-student-name strong{font-size:13px;font-weight:700}
+.bulk-student-name small{font-size:11px;color:#748196}
+.bulk-status{font-size:11px;white-space:nowrap;padding:3px 7px;border-radius:20px}
+.bulk-status.all{color:#167044;background:#e5f6ec}
+.bulk-status.partial{color:#9a5b00;background:#fff2d8}
+.bulk-status.none{color:#65748a;background:#eef2f7}
+.bulk-student-option.already-complete{opacity:.78;background:#f2faf5;cursor:not-allowed}
+#bulkSelectionSummary{margin-top:10px;line-height:1.8}
+
+.bulk-status.count{color:#16834a;background:#e8f7ee;border:1px solid #bce8cb;border-radius:999px;padding:4px 9px;font-weight:700;white-space:nowrap}
+
+/* Keep form fields unobstructed while the mobile keyboard is visible. */
+#app.keyboard-open .bottom-nav{display:none!important}
+
+/* Version 2.26: simplified home, student, attendance and finance layouts */
+.brand-mark-img{width:54px;height:54px;object-fit:cover;border:2px solid #fff;border-radius:16px;background:#fff}
+.home-welcome-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 2px 14px}
+.home-welcome-row .welcome{margin:0;font-weight:800;color:var(--ink);font-size:15px}
+.reminder-bell{position:relative;border:0;background:#fff;border-radius:14px;width:44px;height:44px;font-size:21px;box-shadow:0 2px 10px #172b4d10}
+.reminder-count{position:absolute;top:-5px;left:-5px;min-width:19px;height:19px;padding:0 4px;display:grid;place-items:center;border-radius:99px;background:#e32936;color:#fff;border:2px solid #fff;font-size:10px;font-weight:900}
+.home-brand-card{display:flex;align-items:center;gap:13px;background:#fff;border:1px solid var(--line);border-radius:18px;padding:12px 14px;margin-bottom:14px}
+.home-brand-card img{width:58px;height:58px;object-fit:contain;border-radius:14px}
+.home-brand-card strong,.home-brand-card small{display:block}.home-brand-card strong{font-size:15px}.home-brand-card small{font-size:11px;color:var(--muted);margin-top:4px}
+.today-shifts-panel{padding:15px}.today-shifts-panel .today-shifts-heading{margin-bottom:9px}
+.students-title-row{display:flex;align-items:center;justify-content:space-between;margin:2px 2px 14px}
+.students-title-row h2{font-size:25px;margin:0;font-weight:900}
+.add-student-round{width:44px;height:44px;border:0;border-radius:14px;background:#1769d2;color:white;font-size:29px;line-height:1;font-weight:500;box-shadow:0 4px 12px #1769d233}
+.student-tools-clean{padding:11px;border-radius:16px}
+.student-tools-clean .student-toolbar{justify-content:flex-start}
+.student-tools-clean .status-filter{flex:0 0 112px;max-width:112px}
+.shift-assign-row{display:flex;align-items:center;gap:8px;margin-top:10px}
+.shift-assign-row .small-primary{min-width:112px}
+.shift-assign-row select{border:1px solid var(--line);background:#fff;border-radius:10px;padding:10px;font:inherit;font-size:12px;min-width:88px}
+.shift-assign-row .muted-note{margin-right:auto}
+.student-card{position:relative;gap:9px}
+.student-select-check{width:18px;height:18px;accent-color:var(--blue);flex:0 0 auto}
+.student-avatar,.student-main[data-profile]{cursor:pointer}
+.student-main[data-profile]:active{opacity:.7}
+.student-card-actions{display:flex;align-items:center;gap:5px}
+.attendance-shift-dropdown{margin:0}
+.attendance-shift-dropdown select{width:100%;border:1px solid #d9e1ec;border-radius:12px;padding:13px;background:#fbfcff;font:inherit}
+.attendance-picker-panel{padding:14px}
+.finance-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;background:#eaf0f8;border-radius:14px;padding:5px;margin:0 0 12px}
+.finance-tabs button{border:0;border-radius:10px;padding:11px 6px;background:transparent;color:#60718a;font:inherit;font-weight:800;font-size:13px}
+.finance-tabs button.active{background:#fff;color:var(--blue);box-shadow:0 2px 7px #172b4d12}
+[data-finance-section][hidden]{display:none!important}
+.finance-month-panel{margin-bottom:12px}
+@media(max-width:390px){.students-title-row h2{font-size:23px}.shift-assign-row .muted-note{font-size:10px}.student-tools-clean .status-filter{flex-basis:94px;max-width:94px}}
+
+
+/* Version 2.27: academy identity and course tuition overview */
+.login-card{
+  max-width:440px;
+  margin:4vh auto;
+  padding:26px 24px 22px;
+  border:1px solid #dce5f1;
+  border-radius:28px;
+  background:linear-gradient(155deg,#ffffff 0%,#f7faff 72%,#eef7f8 100%);
+  box-shadow:0 22px 65px rgba(13,42,87,.14);
+  text-align:center;
+}
+.login-logo{
+  display:block;
+  width:min( min(66vw,250px), 250px);
+  aspect-ratio:1;
+  object-fit:contain;
+  margin:0 auto 10px;
+  border-radius:50%;
+  filter:drop-shadow(0 8px 14px rgba(13,42,87,.10));
+}
+.login-brand-kicker{
+  display:inline-block;
+  color:#138b91;
+  background:#e8f7f6;
+  border:1px solid #c9ece9;
+  border-radius:999px;
+  padding:5px 13px;
+  margin:2px 0 8px;
+  font-size:11px;
+  font-weight:800;
+}
+.login-card h1{color:#102f68;font-size:21px;letter-spacing:-.3px}
+.login-card .sub{margin:6px 0 20px;color:#718096}
+.login-card #loginForm{
+  text-align:right;
+  background:#fff;
+  border:1px solid #e5ebf3;
+  border-radius:19px;
+  padding:17px 16px 13px;
+  box-shadow:0 7px 22px rgba(20,50,90,.055);
+}
+.login-card #loginForm .primary-button{
+  width:100%;
+  margin-top:5px;
+  min-height:48px;
+  border:0;
+  border-radius:13px;
+  background:linear-gradient(100deg,#123b79,#087f88);
+  box-shadow:0 7px 16px rgba(18,61,122,.18);
+}
+.login-card .muted-note:last-child{margin-top:16px}
+.today-debtors-panel{border-color:#f0d7a2;background:linear-gradient(145deg,#fffdf8,#fff)}
+.today-debtors-panel h2{color:#8b5a08}
+.tuition-course-table{width:100%;border-collapse:collapse;min-width:420px}
+.table-wrap{width:100%;overflow-x:auto}
+.tuition-course-table th,.tuition-course-table td{padding:10px 9px;border-bottom:1px solid var(--line);text-align:right;font-size:12px;white-space:nowrap}
+.tuition-course-table thead th{background:#f2f6fb;color:#52647c}
+.tuition-course-table td small{display:block;color:var(--muted);font-size:10px}
+.tuition-course-table tfoot th{background:#f7f9fc;font-weight:900}
+.tuition-student-row{cursor:pointer}
+.tuition-student-row:hover,.tuition-student-row:focus{background:#edf5ff;outline:2px solid #c5dcfb;outline-offset:-2px}
+.text-danger{color:var(--danger);font-weight:800}
+@media(max-width:480px){
+  .login-card{margin:2vh 0 5vh;padding:19px 15px;border-radius:22px}
+  .login-logo{width:min(62vw,210px)}
+}
+
+
+/* Version 2.28: simplified finance navigation and visual hierarchy */
+.finance-tabs-redesigned{
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:7px;
+  background:#eaf0f8;
+  border-radius:15px;
+  padding:6px;
+  margin:0 0 14px;
+}
+.finance-tabs-redesigned button{
+  min-width:0;
+  min-height:43px;
+  padding:9px 5px;
+  font-size:12px;
+  line-height:1.45;
+  white-space:nowrap;
+}
+.finance-overview-heading,.finance-section-heading{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  flex-wrap:wrap;
+  margin:0 0 10px;
+}
+.finance-overview-heading h2,.finance-section-heading h2{margin:0;font-size:17px}
+.finance-overview .finance-stats{margin-bottom:12px}
+.finance-overview .finance-stat{background:#fff}
+.finance-shortcuts{
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:9px;
+  margin:12px 0;
+}
+.finance-shortcuts .quick-link{
+  min-width:0;
+  min-height:100px;
+  padding:12px;
+  font-size:13px;
+}
+.finance-shortcuts .quick-link span{font-size:20px;margin-bottom:4px}
+.finance-shortcuts .quick-link small{
+  display:block;
+  color:var(--muted);
+  font-size:10px;
+  font-weight:500;
+  line-height:1.7;
+  margin-top:4px;
+}
+.finance-section-total{font-size:16px;color:var(--danger);white-space:nowrap}
+.finance-debt-summary{margin-top:13px}
+.finance-debtor-row{cursor:pointer}
+.finance-debtor-row:focus,.tuition-student-row:focus{outline:2px solid var(--blue);outline-offset:-2px}
+.finance-debtor-row td small{display:block;color:var(--muted);font-size:10px;margin-top:3px}
+.finance-debt-summary .finance-stat{background:#fbfcff}
+@media(min-width:600px){
+  .finance-tabs-redesigned{grid-template-columns:repeat(6,minmax(0,1fr))}
+  .finance-shortcuts{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media(max-width:360px){
+  .finance-tabs-redesigned button{font-size:11px;padding-inline:2px}
+  .finance-shortcuts{grid-template-columns:1fr}
+  .finance-shortcuts .quick-link{min-height:0}
+}
+
+
+/* Version 2.29: student list shift badges and redesigned student file */
+.student-shift-count{display:inline-flex;align-items:center;justify-content:center;min-width:42px;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:800;line-height:1.6}
+.student-shift-count.has-shifts{color:#087443;background:#dcfce7}
+.student-shift-count.no-shifts{color:#b42318;background:#fee4e2}
+.profile-title-line{display:flex;align-items:center;gap:9px}
+.profile-title-line>div{flex:1;min-width:0}
+.profile-title-line h2{margin:0;font-size:19px;line-height:1.7}
+.profile-edit-icon{width:40px;height:40px;min-width:40px;border-radius:12px;font-size:19px;color:var(--primary);border:1px solid var(--line);background:#fff}
+.profile-contact-line{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:13px;line-height:1.9}
+.profile-contact-line strong{font-weight:800}
+.profile-course-fee{font-size:14px;font-weight:800;color:var(--primary);line-height:2;margin-top:7px}
+.profile-course-fee span{color:var(--muted);padding:0 3px}
+.profile-attendance-filters{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0 14px}
+.profile-attendance-filters .field{margin:0}
+.profile-attendance-filters select{width:100%;min-height:43px;border:1px solid var(--line);border-radius:11px;padding:8px;background:#fff;font:inherit}
+.profile-finance-links{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-top:12px}
+.profile-finance-link{display:flex;flex-direction:column;align-items:flex-start;gap:5px;text-align:right;min-width:0;padding:12px 10px;border:1px solid var(--line);border-radius:13px;background:#fff;color:var(--text);font:inherit;cursor:pointer}
+.profile-finance-link small{font-size:11px;color:var(--muted);line-height:1.6}
+.profile-finance-link strong{font-size:13px;line-height:1.8;overflow-wrap:anywhere}
+.profile-finance-link span{font-size:10px;color:var(--primary);font-weight:700}
+.profile-finance-detail{margin-top:13px;padding:12px;border:1px solid var(--line);border-radius:13px;background:var(--surface,#fff)}
+.profile-finance-detail-head{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.profile-finance-detail[hidden]{display:none}
+@media(max-width:480px){
+ .profile-contact-line{display:grid;grid-template-columns:1fr;gap:3px}
+ .profile-finance-links{grid-template-columns:1fr}
+ .profile-finance-link{display:grid;grid-template-columns:1fr auto;align-items:center}
+ .profile-finance-link span{grid-column:1/-1}
+ .profile-attendance-filters{grid-template-columns:1fr 1fr}
+ .profile-title-line h2{font-size:17px}
+}
+
+/* Enrollment start-date and tuition clarity */
+.profile-fee-type{display:inline-block;margin-top:5px;padding:3px 10px;border-radius:9px;background:var(--primary-soft,#e8f1f8);color:var(--primary);font-size:15px;font-weight:900;line-height:1.8}
+.attendance-start-warning{margin:12px 0;padding:10px 12px;border-radius:10px;line-height:1.9}
+
+.profile-payment-action{display:flex;justify-content:flex-start;margin-top:12px}.profile-payment-form{margin-top:12px;padding:13px;border:1px solid var(--line);border-radius:12px;background:var(--surface,#fff)}.profile-payment-form[hidden]{display:none}.profile-payment-form .form-grid{margin-bottom:10px}
+
+/* Version 2.35: compact login and tabbed management/backup screens */
+.login-card-compact{max-width:390px;padding:18px 20px 16px;margin:2vh auto 4vh}
+.login-card-compact .login-logo{width:min(48vw,190px);margin-bottom:5px}
+.login-card-compact h1{font-size:19px;margin:5px 0}
+.login-card-compact .sub{margin:4px 0 12px}
+.login-card-compact #loginForm{padding:12px 13px 10px;border-radius:15px}
+.login-card-compact #loginForm .field{margin-bottom:9px}
+.login-card-compact #loginForm input{min-height:42px}
+.login-card-compact .muted-note:last-child{margin-top:9px;font-size:11px}
+.management-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:5px;margin:10px 0 12px;background:#edf2f8;border:1px solid #e1e8f1;border-radius:14px;position:sticky;top:4px;z-index:5}
+.management-tabs button{border:0;border-radius:10px;padding:11px 6px;background:transparent;color:#60718a;font:inherit;font-weight:800;font-size:13px}
+.management-tabs button.active{background:#fff;color:var(--blue);box-shadow:0 2px 7px #172b4d12}
+.management-tab-panel[hidden],.backup-tab-panel[hidden]{display:none!important}
+.backup-tabs{grid-template-columns:repeat(4,minmax(0,1fr))}
+.backup-tab-panel .panel p{font-size:13px;line-height:1.7;margin:5px 0 12px}
+.backup-tab-panel .panel h2{margin-bottom:8px}
+
+/* Version 2.36: safe data deletion controls */
+.backup-tabs{grid-template-columns:repeat(5,minmax(0,1fr))}
+.danger-button{border:1px solid #d84b4b;background:#fff1f1;color:#a82020;border-radius:11px;padding:10px 13px;font:inherit;font-weight:800;cursor:pointer}
+.danger-button:disabled{opacity:.55;cursor:wait}
+
+/* Version 2.37: simpler backup tabs and narrower login fields */
+.backup-tabs{grid-template-columns:repeat(3,minmax(0,1fr))}
+.login-card-compact #loginForm{width:min(100%,330px);margin:0 auto;padding:11px 12px 10px}
+.login-card-compact #loginForm .field{max-width:100%}
+.login-card-compact #loginForm input{width:100%;box-sizing:border-box;min-height:40px;padding-inline:11px}
+@media(max-width:360px){.login-card-compact{padding:14px 12px}.login-card-compact .login-logo{width:min(43vw,155px)}.login-card-compact #loginForm{width:min(100%,290px)}}
+
+/* Version 2.38: compact login and add-on-demand academy forms */
+.add-record-round{display:inline-flex;align-items:center;justify-content:center;margin:4px 0 10px;padding:7px 13px;border:1px solid var(--line);border-radius:10px;background:var(--surface,#fff);color:var(--primary);font:inherit;font-weight:800;cursor:pointer}
+.management-tab-panel form[hidden]{display:none!important}
+
+/* Version 2.40: compact login, student Excel import and tighter mobile actions */
+.content:has(.login-card-compact){min-height:100svh;display:flex;align-items:center;justify-content:center;padding:8px 14px calc(8px + env(safe-area-inset-bottom,0px))}
+.login-card-compact{width:min(100%,410px);max-width:410px;margin:0 auto;padding:9px 17px 8px;border-radius:22px}
+.login-card-compact .login-logo{width:min(55vw,210px);max-height:27svh;aspect-ratio:1;object-fit:contain;margin:0 auto 2px}
+.login-card-compact .login-brand-kicker{margin:0 0 3px;padding:3px 10px;font-size:10px}
+.login-card-compact h1{font-size:18px;margin:2px 0}
+.login-card-compact .sub{margin:2px 0 7px;font-size:12px}
+.login-card-compact #loginForm{padding:7px 10px 8px;border-radius:14px}
+.login-card-compact #loginForm .field{margin-bottom:5px;gap:2px}
+.login-card-compact #loginForm .field span{font-size:11px}
+.login-card-compact #loginForm input{min-height:35px;height:35px;padding:5px 10px;font-size:13px}
+.login-card-compact #loginForm .primary-button{min-height:39px;margin-top:3px;padding:8px 12px;font-size:14px;border-radius:10px}
+.login-card-compact .muted-note:last-child{margin:5px 0 0;font-size:10px}
+@media(max-height:720px){.login-card-compact .login-logo{width:min(43vw,165px);max-height:22svh}.login-card-compact{padding:6px 14px}.login-card-compact .sub{margin:1px 0 4px}.login-card-compact #loginForm{padding:6px 9px}}
+.students-title-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.student-title-actions{display:flex;align-items:center;gap:8px}
+.excel-import-icon{width:42px;height:42px;border:1px solid #b8d7c5;border-radius:12px;background:#eaf7ef;color:#14753c;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1;padding:3px}
+.excel-import-icon span{font-size:21px;font-weight:900}
+.excel-import-icon small{font-size:8px;font-weight:900}
+.student-excel-import{margin-top:8px}
+.student-excel-import[hidden]{display:none!important}
+.student-excel-import .form-actions{display:flex;gap:8px;align-items:center}
+.student-excel-import .form-actions .small-primary{flex:1}
+.student-excel-import .form-actions .text-action{padding:9px 12px}
+.student-card-actions .more-action,.student-card-actions .text-action,.student-table .text-action,.student-results .danger-button{font-size:10px!important;padding:5px 7px!important;min-height:29px;border-radius:7px}
+.student-card-actions{gap:4px}
+.management-save-note{min-height:18px;margin:5px 0 0;color:#16834c;font-size:11px;font-weight:800}
+.management-save-note:empty{display:none}
+.management-tab-panel[hidden]{display:none!important}
+.backup-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}
+.previous-debt-panel{border-color:#f0d7a2;background:#fffdf7}
+.previous-debt-panel h2{color:#8b5a08}
+.previous-debt-panel>strong{display:block;font-size:18px;margin:5px 0;color:#8b5a08}
+.previous-debt-panel small{display:block;color:var(--muted);margin-top:5px}
+
+
+/* Version 2.41: responsive student page layout for narrow phones */
+@media (max-width: 520px) {
+  .content { padding: 13px 12px 96px; }
+  .students-title-row { gap: 8px; margin: 0 1px 11px; }
+  .students-title-row h2 { font-size: 21px; line-height: 1.4; }
+  .student-title-actions { gap: 7px; }
+  .add-student-round { width: 42px; height: 42px; border-radius: 12px; font-size: 25px; }
+  .excel-import-icon { width: 42px; height: 42px; }
+  .student-tools-clean { padding: 10px; margin-bottom: 11px; }
+  .student-tools-clean .search-input { min-height: 44px; padding: 10px 12px; font-size: 13px; }
+  .student-tools-clean .student-toolbar { display: flex; align-items: center; gap: 7px; }
+  .student-tools-clean .status-filter { flex: 1 1 0; width: auto; max-width: none; min-width: 0; padding: 9px 8px; font-size: 12px; }
+  .student-tools-clean .view-toggle { flex: 0 0 auto; }
+  .student-tools-clean .view-toggle button { padding: 8px 10px; font-size: 11px; }
+  .shift-assign-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-top: 9px; align-items: stretch; }
+  .shift-assign-row > button, .shift-assign-row > select { width: 100%; min-width: 0; min-height: 38px; margin: 0; padding: 8px 6px; border-radius: 9px; font-size: 11px; line-height: 1.4; white-space: normal; }
+  .shift-assign-row .small-primary { min-width: 0; }
+  .shift-assign-row .secondary-button { width: 100%; }
+  .shift-assign-row .muted-note { grid-column: 1 / -1; margin: 0; text-align: center; font-size: 10px; }
+  .student-card-grid { gap: 8px; }
+  .student-card { display: grid; grid-template-columns: 17px 40px minmax(0, 1fr) auto; align-items: center; gap: 7px; width: 100%; min-width: 0; padding: 9px; border-radius: 14px; flex-wrap: nowrap; }
+  .student-select-check { width: 16px; height: 16px; }
+  .student-avatar { width: 40px; height: 40px; flex: none; border-radius: 12px; font-size: 18px; }
+  .student-main { min-width: 0; width: 100%; }
+  .student-main strong { font-size: 12px; line-height: 1.6; }
+  .student-main small { font-size: 9px; line-height: 1.6; overflow-wrap: anywhere; }
+  .student-shift-count { display: inline-block; margin-top: 4px; padding: 4px 8px; font-size: 10px; }
+  .student-card-actions { display: flex; align-items: center; gap: 4px; margin: 0; }
+  .student-card-actions .student-money-action, .student-card-actions .more-action { width: 32px; height: 32px; min-width: 32px; padding: 0; border-radius: 9px; font-size: 16px; }
+  .bottom-nav { padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px)); min-height: 66px; align-items: stretch; }
+  .nav-item { min-width: 0; padding: 5px 1px; font-size: 9px; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nav-item .nav-icon { font-size: 19px; margin-bottom: 1px; }
+}
+@media (max-width: 360px) {
+  .content { padding-inline: 9px; }
+  .student-card { grid-template-columns: 16px 36px minmax(0,1fr) 62px; gap: 5px; padding: 8px; }
+  .student-avatar { width: 36px; height: 36px; }
+  .student-card-actions .student-money-action, .student-card-actions .more-action { width: 29px; min-width: 29px; height: 29px; }
+  .shift-assign-row > button { font-size: 10px; }
+}
+
+/* Version 2.42: student photos and grouped SMS workflow */
+.student-avatar{overflow:hidden;position:relative}
+.student-avatar img{width:100%;height:100%;display:block;object-fit:cover;border-radius:inherit}
+.student-photo-editor{display:flex;align-items:center;gap:14px;padding:12px;margin:4px 0 16px;border:1px solid var(--border,#e1e7ef);border-radius:14px;background:var(--surface-soft,#f8fafc)}
+.student-photo-preview{width:88px;height:88px;flex:0 0 88px;border-radius:50%;overflow:hidden;display:grid;place-items:center;background:#eaf2ff;color:#1768c5;font-size:34px;font-weight:800}
+.student-photo-preview img{width:100%;height:100%;object-fit:cover}
+.student-photo-controls{min-width:0;display:flex;flex-direction:column;gap:6px}
+.student-photo-controls>small{font-size:11px;color:var(--muted,#78869a);line-height:1.7}
+.student-photo-buttons{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.student-photo-buttons button{font-size:11px;padding:8px 10px;min-height:34px}
+.profile-heading-person{display:flex;align-items:center;gap:10px;min-width:0}
+.profile-heading-avatar{width:48px;height:48px;flex:0 0 48px;object-fit:cover;border-radius:14px}
+.profile-heading-initial{display:grid;place-items:center;background:#eaf2ff;color:#1768c5;font-size:22px;font-weight:800}
+.student-message-open{font-size:11px!important;min-height:40px;padding:7px 10px!important;white-space:nowrap}
+.messaging-panel{display:flex;flex-direction:column;gap:12px}
+.messaging-recipient-summary{padding:10px 12px;border-radius:10px;background:#edf5ff;color:#195caa;font-weight:800;font-size:13px}
+.messaging-recipient-list{max-height:300px;overflow:auto;border:1px solid var(--border,#e1e7ef);border-radius:12px;padding:4px}
+.messaging-recipient{display:flex;align-items:center;gap:10px;padding:9px 8px;border-bottom:1px solid var(--border,#edf0f4);cursor:pointer}
+.messaging-recipient:last-child{border-bottom:0}
+.messaging-recipient input{width:18px;height:18px;flex:0 0 18px}
+.messaging-recipient span{display:flex;flex-direction:column;gap:2px;min-width:0}
+.messaging-recipient strong{font-size:13px}
+.messaging-recipient small{font-size:11px;color:var(--muted,#78869a)}
+.messaging-hint{padding:10px 12px;border-radius:10px;background:#fff8e8;color:#795b1a;font-size:11px;line-height:1.8}
+.messaging-actions{display:flex;flex-wrap:wrap;align-items:center;gap:7px}
+.messaging-actions .primary-button{flex:1 1 100%;margin-top:4px}
+@media(max-width:520px){
+ .student-photo-editor{align-items:flex-start;padding:9px;gap:10px}
+ .student-photo-preview{width:68px;height:68px;flex-basis:68px;font-size:27px}
+ .student-photo-buttons button{font-size:10px;padding:7px 8px}
+ .student-message-open{font-size:10px!important;padding:6px 7px!important;min-height:36px}
+ .profile-heading-avatar{width:40px;height:40px;flex-basis:40px;border-radius:12px}
+ .profile-title-line{gap:6px;flex-wrap:wrap}
+ .messaging-actions>*{flex:1 1 auto}
+}
+.student-title-actions .student-message-open{width:auto;flex:0 0 auto;margin:0;border-radius:10px;line-height:1.35}
+
+
+/* Version 2.44: student selection actions and persistent bulk selection */
+.student-bulk-actions{
+  display:grid!important;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  align-items:stretch;
+  gap:8px!important;
+  padding:10px;
+  margin-top:12px;
+  border:1px solid var(--border,#e1e7ef);
+  border-radius:13px;
+  background:var(--surface-soft,#f8fafc);
+}
+.student-bulk-actions>button{
+  width:100%;
+  min-width:0;
+  min-height:42px;
+  margin:0!important;
+  padding:8px 7px!important;
+  border-radius:10px;
+  font-size:12px!important;
+  line-height:1.5;
+  white-space:normal;
+}
+.student-bulk-actions #selectedStudentCount{
+  grid-column:1/-1;
+  text-align:center;
+  padding:3px 0 0;
+  font-size:11px;
+}
+.student-bulk-actions.has-selection{
+  border-color:#9dbce7;
+  background:#f0f6ff;
+}
+@media(max-width:520px){
+  .student-bulk-actions{
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:7px!important;
+    padding:8px;
+  }
+  .student-bulk-actions>button{
+    min-height:40px;
+    font-size:11px!important;
+  }
+  .student-bulk-actions #deleteSelectedStudents{
+    grid-column:1/-1;
+  }
+  .student-bulk-actions #selectedStudentCount{
+    grid-column:1/-1;
+  }
+}
+
+
+/* Version 2.46: mobile student profile and compact attendance selectors */
+.profile-title-line{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;align-items:center;gap:8px}
+.profile-title-line>.profile-heading-person{grid-column:1/-1;width:100%;align-items:center}
+.profile-title-line>.profile-heading-person>div{min-width:0;flex:1}
+.profile-title-line>.profile-heading-person h2{font-size:clamp(16px,4.2vw,20px);line-height:1.55;overflow-wrap:anywhere}
+.profile-title-line>button{min-width:0;white-space:nowrap}
+.attendance-compact-select,.date-session-select{font-size:12px!important;line-height:1.2;white-space:nowrap;min-height:44px;padding:8px 9px!important;max-width:100%;}
+.attendance-shift-dropdown select{font-size:12px!important;white-space:nowrap;}
+@media(max-width:520px){
+ .profile-title-line{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+ .profile-title-line>.profile-heading-person{grid-column:1/-1;margin-bottom:4px}
+ .profile-title-line>button{width:100%;min-height:40px;padding:7px 5px;font-size:11px}
+ .profile-title-line>.profile-edit-icon{font-size:18px}
+ .profile-title-line h2{font-size:16px;line-height:1.6}
+ .profile-fee-type{font-size:12px;line-height:1.6}
+ .attendance-compact-select,.date-session-select{font-size:11px!important;padding-inline:6px!important;}
+}
+
+
+/* Version 2.47: clearer attendance shift and date selectors */
+.attendance-shift-dropdown select{
+  width:100%; min-height:52px; border:1px solid #9bbce5; border-radius:14px;
+  padding:12px 16px!important; direction:rtl; text-align:right;
+  color:#17365f; background:linear-gradient(135deg,#edf5ff 0%,#dceaff 100%);
+  box-shadow:inset 0 1px 0 #fff,0 2px 8px #1c5da512; font-weight:800;
+  appearance:auto; -webkit-appearance:menulist;
+}
+.attendance-shift-dropdown select:focus,.date-session-select:focus{
+  outline:2px solid #75a8e8; outline-offset:2px; border-color:#3979c9;
+}
+.attendance-shift-dropdown select option{background:#f1f6fd;color:#17365f;font-weight:700;padding:10px 12px;}
+.date-session-select{
+  width:100%; direction:rtl; text-align:right; text-align-last:right;
+  padding:10px 20px 10px 12px!important; min-height:48px;
+  border:1px solid #c7d7ea!important; border-radius:12px!important;
+  background:#f7faff!important; color:#203b60; font-weight:700;
+  letter-spacing:0;
+}
+.date-session-select option{direction:rtl;text-align:right;background:#f7faff;color:#203b60;padding:10px 16px;}
+@media(max-width:520px){
+ .attendance-shift-dropdown select{font-size:12px!important;padding:11px 15px!important;}
+ .date-session-select{font-size:13px!important;padding-right:22px!important;padding-left:12px!important;}
+}
+
+/* Version 2.48: login version and consistently grouped monetary inputs */
+.login-version{margin:0 0 7px!important;text-align:center;font-size:11px;color:#718096}
+input[data-money-input]{direction:ltr;text-align:right;font-variant-numeric:tabular-nums}
+
+/* Version 2.50.1: compact draggable floating text zoom controls */
+.font-scale-widget{position:fixed;z-index:2147482000;left:12px;bottom:calc(82px + env(safe-area-inset-bottom));display:flex;align-items:center;gap:4px;direction:ltr;padding:4px 5px;background:#ffffffed;border:1px solid #d5e0ed;border-radius:13px;box-shadow:0 3px 14px #17365f26;backdrop-filter:blur(8px);touch-action:none;user-select:none}
+.font-scale-widget>button{border:1px solid #b9cbe0;background:#fff;color:#17365f;border-radius:9px;width:32px;height:32px;min-width:32px;min-height:32px;padding:0;font-size:20px!important;line-height:1;font-weight:800;box-shadow:0 1px 4px #17365f12}
+.font-scale-widget>button:active{background:#eaf2ff}
+.font-scale-drag{display:grid;place-items:center;width:17px;height:30px;color:#8191a6;font-size:17px;cursor:grab;touch-action:none}
+.font-scale-drag:active{cursor:grabbing}
+.app-shell{--ui-font-scale:1}
+.app-shell .content p,.app-shell .content small,.app-shell .content label,.app-shell .content input,.app-shell .content select,.app-shell .content textarea,.app-shell .content button:not(.primary-button),.app-shell .record-row,.app-shell .nav-item,.app-shell .muted-note,.app-shell .data-table td,.app-shell .data-table th{font-size:calc(1em * var(--ui-font-scale,1))}
+@media(max-width:520px){.font-scale-widget{left:8px;bottom:calc(76px + env(safe-area-inset-bottom))}}
+
+/* Version 2.49: clearer compact attendance roster */
+.attendance-roster-filters{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 12px}
+.attendance-roster-filters button{border:1px solid #d5e0ed;border-radius:999px;background:#f7faff;padding:6px 12px;color:#294563;font-weight:700}
+.attendance-roster-filters button.active{background:#e4efff;border-color:#7fa9df;color:#174d8e}
+.attendance-avatar{width:38px;height:38px;flex:0 0 38px;border-radius:50%;overflow:hidden;display:grid;place-items:center;background:#e8f0fa;color:#234e80;font-weight:800}
+.attendance-avatar img{width:100%;height:100%;object-fit:cover}
+.attendance-student .roster-student-main{min-width:0;display:flex;flex-direction:column;gap:3px}
+.attendance-student .roster-student-main>strong{font-size:14px}
+.attendance-student .roster-index{display:none}
+.attendance-student .attendance-status{font-size:11px}
+.attendance-student[hidden]{display:none!important}
+.settings-tabs{position:sticky;top:0;z-index:5;background:var(--surface,#fff);padding:5px 0}
+
+/* Version 2.49: phone-contacts style student list */
+.student-contact-list{display:flex;flex-direction:column;gap:2px}
+.student-contact-row{display:flex;align-items:center;gap:10px;padding:9px 8px;border-bottom:1px solid #e8edf3;background:#fff;border-radius:10px;min-height:64px}
+.student-contact-row.selected{background:#eef5ff;outline:1px solid #b9d2f2}
+.student-contact-row .student-avatar{width:42px;height:42px;flex:0 0 42px;border-radius:50%;overflow:hidden;display:grid;place-items:center;background:#e7eff9;color:#214e80;font-weight:800}
+.student-contact-row .student-avatar img{width:100%;height:100%;object-fit:cover}
+.student-contact-main{border:0;background:transparent;text-align:right;display:flex;flex-direction:column;gap:2px;min-width:0;flex:1;padding:0;color:#1c2f46}
+.student-contact-main strong{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.student-contact-main small{font-size:11px;color:#77869a}
+.student-contact-row .student-select-check{width:18px;height:18px;flex:0 0 18px}
+.student-contact-row .student-shift-count{font-size:11px;white-space:nowrap}
+.student-contact-row .student-shift-count.no-shifts{color:#c62828}
+.student-bulk-actions:not(.has-selection){opacity:.72}
+
+/* Version 2.49: signed-in user avatar in the top bar */
+.topbar-user-actions{display:flex;align-items:center;gap:8px}
+.header-user-photo{width:38px;height:38px;border-radius:50%;border:1px solid #b9cbe0;background:#e8f0fa;color:#214e80;display:grid;place-items:center;overflow:hidden;font-weight:800}
+.header-user-photo img{width:100%;height:100%;object-fit:cover}
+.student-bulk-actions:not(.has-selection){display:none!important}
+.carryover-credit-note{border-inline-start:3px solid #7da5d6;background:#f4f8ff;padding:9px 12px;border-radius:8px}
+
+/* v2.51: contextual floating student and attendance controls */
+.student-floating-actions{position:fixed;z-index:2147481800;left:50%;bottom:calc(78px + env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:8px 10px;background:#ffffffed;border:1px solid #d5e0ed;border-radius:15px;box-shadow:0 5px 22px #17365f30;backdrop-filter:blur(10px)}
+.student-floating-actions[hidden],.student-floating-shift-menu[hidden],.attendance-floating-actions[hidden]{display:none!important}
+.student-floating-actions>button,.student-floating-shift-wrap>button{min-width:42px;min-height:40px;border:1px solid #cbd7e5;border-radius:10px;background:#f5f8fc;color:#17365f;font-size:19px;font-weight:800;padding:5px 12px}
+.student-floating-actions #floatingStudentDelete{background:#fff0ef;border-color:#efb6b2;color:#c62828;font-size:25px}
+.student-floating-shift-wrap{position:relative}
+.student-floating-shift-wrap>button{font-size:13px}
+.student-floating-shift-menu{position:absolute;bottom:calc(100% + 8px);right:0;min-width:150px;padding:5px;background:#fff;border:1px solid #d5e0ed;border-radius:11px;box-shadow:0 5px 18px #17365f25}
+.student-floating-shift-menu button{width:100%;border:0;background:#f5f8fc;border-radius:8px;padding:10px;color:#17365f;text-align:right}
+.attendance-student{cursor:pointer;transition:border-color .15s,background .15s}
+.attendance-student.selected-for-attendance{border-color:#3979c8;background:#eef5ff;box-shadow:0 0 0 1px #3979c833}
+.attendance-select-hint{margin-right:auto;color:#8290a2;font-size:10px;white-space:nowrap}
+.attendance-floating-actions{position:fixed;z-index:2147481800;left:50%;bottom:calc(78px + env(safe-area-inset-bottom));transform:translateX(-50%);width:min(94vw,520px);display:flex;flex-direction:column;gap:7px;padding:9px 10px;background:#ffffffed;border:1px solid #d5e0ed;border-radius:15px;box-shadow:0 5px 22px #17365f30;backdrop-filter:blur(10px)}
+.attendance-floating-actions>strong{font-size:12px;color:#334b68;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.attendance-floating-actions>div{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.attendance-floating-actions button{min-height:40px;border:1px solid #cbd7e5;border-radius:9px;background:#f3f7fc;color:#17365f;font-size:12px;font-weight:800;padding:5px 3px}
+.attendance-floating-actions button[data-floating-attendance="present"]{background:#e4f5eb;color:#167443;border-color:#b7e0c6}
+.attendance-floating-actions button[data-floating-attendance="absent"]{background:#fff0ef;color:#b42318;border-color:#efc0bc}
+.attendance-floating-actions button[data-floating-attendance="late"]{background:#eef0ff;color:#3448a5;border-color:#c9cdf7}
+.attendance-floating-actions button[data-floating-attendance="excused"]{background:#fff6df;color:#946200;border-color:#f1dfaa}
+@media(min-width:650px){.student-floating-actions,.attendance-floating-actions{bottom:calc(84px + env(safe-area-inset-bottom))}}
+
+/* Compact Persian date selectors */
+.jalali-date-selects{display:flex;gap:8px;align-items:end;width:100%;margin-top:6px}
+.jalali-date-part{display:flex;flex:1;min-width:0;flex-direction:column;gap:5px;font-size:.82em;color:var(--muted,#667085)}
+.jalali-date-part select{width:100%;min-width:0;min-height:42px;border:1px solid var(--border,#d8dee8);border-radius:10px;background:var(--surface,#fff);color:var(--text,#202938);padding:7px 8px;font:inherit}
+.attendance-floating-actions #attendanceFloatingName{max-width:42vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.attendance-student.selected-for-attendance .attendance-select-hint{color:#245da8;font-weight:700}
