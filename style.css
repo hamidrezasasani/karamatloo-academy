@@ -783,3 +783,115 @@ input[data-money-input]{direction:ltr;text-align:right;font-variant-numeric:tabu
 .jalali-date-part select{width:100%;min-width:0;min-height:42px;border:1px solid var(--border,#d8dee8);border-radius:10px;background:var(--surface,#fff);color:var(--text,#202938);padding:7px 8px;font:inherit}
 .attendance-floating-actions #attendanceFloatingName{max-width:42vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .attendance-student.selected-for-attendance .attendance-select-hint{color:#245da8;font-weight:700}
+
+
+/* Version 2.52.1 — calmer typography and clearer mobile navigation */
+.topbar-user-actions.account-menu-wrap{position:relative}
+.logout-action-proxy{display:none!important}
+.account-dropdown{position:absolute;z-index:10000;top:calc(100% + 9px);inset-inline-end:0;width:min(245px,calc(100vw - 28px));padding:9px;background:#fff;border:1px solid #dce5f0;border-radius:15px;box-shadow:0 12px 32px #17365f24;display:flex;flex-direction:column;gap:5px}
+.account-dropdown[hidden]{display:none!important}
+.account-dropdown-head{display:flex;flex-direction:column;gap:3px;padding:8px 10px 10px;border-bottom:1px solid #edf1f6;margin-bottom:3px}
+.account-dropdown-head strong{font-size:14px;font-weight:850;color:#1d3552}
+.account-dropdown-head small{font-size:11px;color:#718096}
+.account-dropdown button{width:100%;border:0;border-radius:10px;background:#f4f7fb;color:#29435f;text-align:right;padding:10px 11px;font:inherit;font-size:13px;font-weight:700}
+.account-dropdown button:active{background:#e8f0fa}
+.account-dropdown button.account-logout{background:#fff1f1;color:#b42323}
+.settings-page-heading{margin-bottom:7px}
+.settings-tabs{gap:8px!important;padding:6px!important;background:#edf3fa!important;border:1px solid #dce6f1!important;border-radius:16px!important}
+.settings-tabs button{min-height:48px;padding:9px 7px!important;border:1px solid #d8e2ef!important;border-radius:12px!important;background:#f9fbfe!important;color:#536b86!important;font-size:13px!important;font-weight:800!important;line-height:1.45}
+.settings-tabs button.active{background:#dceafe!important;border-color:#8eb4e4!important;color:#174d83!important;box-shadow:0 3px 9px #214e8018!important}
+.finance-tabs{gap:8px!important;padding:6px!important;background:#edf3fa!important;border:1px solid #dce6f1!important;border-radius:15px!important}
+.finance-tabs button{min-height:46px;border:1px solid #d8e2ef!important;border-radius:11px!important;background:#f9fbfe!important;color:#536b86!important;font-size:13px!important;font-weight:800!important}
+.finance-tabs button.active{background:#dceafe!important;border-color:#8eb4e4!important;color:#174d83!important;box-shadow:0 3px 9px #214e8018!important}
+.student-contact-row .student-contact-main strong{font-size:15px!important;font-weight:850!important;line-height:1.55}
+.student-contact-row .student-contact-main small{font-size:10px!important;font-weight:700!important;line-height:1.35!important;transform:none!important;zoom:1!important}
+.student-contact-row .student-shift-count{font-size:11px!important;font-weight:800!important}
+.attendance-picker-panel{padding:10px 12px!important}
+.attendance-picker-panel .field{margin:0!important}
+.attendance-picker-panel .attendance-shift-dropdown>span,
+.attendance-picker-panel .date-session-select-label>span{font-size:13px;font-weight:800}
+.attendance-compact-select,.date-session-select,
+.attendance-shift-dropdown select{font-size:13px!important;line-height:1.25!important;min-height:44px!important;white-space:nowrap!important;direction:rtl!important;text-align:right!important;text-align-last:right!important;padding-inline:10px!important}
+.attendance-shift-dropdown select{overflow:hidden;text-overflow:ellipsis}
+.date-session-select{direction:rtl!important;text-align:right!important;text-align-last:right!important}
+.attendance-picker-panel .attendance-shift-dropdown{margin-bottom:0!important}
+.attendance-student .roster-student-main strong{font-size:15px!important;font-weight:850!important}
+.attendance-student .attendance-status{font-size:10px!important;font-weight:750!important;transform:none!important;zoom:1!important}
+.app-shell .content{font-size:calc(14px * var(--ui-font-scale,1));line-height:1.75}
+.app-shell .content .page-heading h2,
+.app-shell .content>.students-title-row h2{font-size:calc(21px * var(--ui-font-scale,1));font-weight:850;line-height:1.45}
+.app-shell .content .muted-note{font-size:calc(12px * var(--ui-font-scale,1));line-height:1.7}
+.app-shell .content .field>span,
+.app-shell .content label.field>span{font-size:calc(13px * var(--ui-font-scale,1));font-weight:700}
+.app-shell .content input,
+.app-shell .content select,
+.app-shell .content textarea{font-size:calc(14px * var(--ui-font-scale,1))}
+.app-shell .content .student-contact-main small,
+.app-shell .content .attendance-status,
+.app-shell .content .student-shift-count{font-size:10px!important;transform:none!important;zoom:1!important}
+@media(max-width:520px){
+ .account-dropdown{inset-inline-end:-2px}
+ .settings-tabs button{font-size:12px!important;min-height:46px;padding:8px 4px!important}
+ .finance-tabs button{font-size:12px!important;padding:9px 4px!important}
+ .attendance-picker-panel{padding:8px 10px!important}
+ .attendance-compact-select,.date-session-select,.attendance-shift-dropdown select{font-size:12px!important;padding-inline:7px!important;min-height:43px!important}
+ .student-contact-row .student-contact-main strong,.attendance-student .roster-student-main strong{font-size:14px!important}
+}
+
+.attendance-picker-panel{margin-bottom:4px!important}
+.attendance-picker-panel+.panel{margin-top:4px!important}
+
+/* Version 2.52.2 — right-aligned date options for RTL attendance */
+#attendanceDate, #attendanceDate option { direction: rtl !important; text-align: right !important; }
+#attendanceDate { text-align-last: right !important; }
+
+/* Version 2.53.0: three backup and sync tabs */
+.backup-tabs{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media(max-width:420px){.backup-tabs button{font-size:11px;padding-inline:3px}}
+
+/* دایره وضعیت همگام‌سازی */
+.sync-status-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: none;
+  padding: 0;
+  margin: 0 6px;
+  cursor: pointer;
+  background: #9ca3af;
+  transition: background 0.3s;
+  display: inline-block;
+}
+.sync-status-dot.synced { background: #16a34a; }
+.sync-status-dot.pending { background: #dc2626; }
+.sync-status-dot.syncing { background: #f59e0b; }
+.sync-status-dot.offline { background: #9ca3af; }
+
+/* Sync status dashboard */
+.sync-status-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+  margin-top: 14px;
+}
+.sync-stat {
+  min-width: 0;
+  padding: 12px 8px;
+  border: 1px solid var(--border-color, #e3e7ed);
+  border-radius: 12px;
+  text-align: center;
+  background: var(--card-bg, #fff);
+}
+.sync-stat strong {
+  display: block;
+  font-size: 1.25rem;
+  line-height: 1.5;
+}
+.sync-stat span {
+  display: block;
+  font-size: .78rem;
+  color: var(--muted, #687386);
+}
+@media (max-width: 420px) {
+  .sync-status-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

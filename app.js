@@ -38,8 +38,153 @@ if(typeof MutationObserver!=="undefined"){
   window.visualViewport?.addEventListener("scroll", update);
 })();
 
-const APP_VERSION = "2.52.0";
+const APP_VERSION = "3.0.0";
 window.KARAMATLOO_APP_VERSION = APP_VERSION;
+const GOOGLE_OAUTH_CLIENT_ID = "754511057778-kkh9ovhb6k6pbegake3se73cprqscvmq.apps.googleusercontent.com";
+const GOOGLE_DRIVE_BACKUP_FOLDER_ID = "1dxy2TthJ3qjdgQyc3b0MaCKi0XlzG5w4";
+let managerAuthStatusMessage = "";
+
+// ===== Google Drive Auto Backup (GIS OAuth) =====
+let googleTokenClient = null;
+let googleAccessToken = null;
+let googleTokenExpiresAt = 0;
+
+function initGoogleAuth() {
+  if (typeof google === "undefined" || !google.accounts?.oauth2) {
+    console.warn("Google Identity Services not loaded yet.");
+    return false;
+  }
+  googleTokenClient = google.accounts.oauth2.initTokenClient({
+    client_id: GOOGLE_OAUTH_CLIENT_ID,
+    scope: "https://www.googleapis.com/auth/drive",
+    callback: (tokenResponse) => {
+      if (tokenResponse.access_token) {
+        googleAccessToken = tokenResponse.access_token;
+        const expiresIn = Number(tokenResponse.expires_in) || 3600;
+        googleTokenExpiresAt = Date.now() + (expiresIn - 60) * 1000;
+        console.log("Google access token acquired.");
+      } else {
+        console.error("Google token request failed:", tokenResponse);
+      }
+    },
+  });
+  return true;
+}
+
+function requestGoogleToken(callback) {
+  if (googleAccessToken && Date.now() < googleTokenExpiresAt) {
+    callback(googleAccessToken);
+    return;
+  }
+  if (!googleTokenClient) {
+    if (!initGoogleAuth()) {
+      callback(null, "Google Identity Services در دسترس نیست. اتصال اینترنت را بررسی کنید.");
+      return;
+    }
+  }
+  const originalCallback = googleTokenClient.callback;
+  googleTokenClient.callback = (tokenResponse) => {
+    originalCallback(tokenResponse);
+    if (tokenResponse.access_token) {
+      callback(tokenResponse.access_token);
+    } else {
+      callback(null, tokenResponse.error || "دریافت مجوز Google ناموفق بود.");
+    }
+  };
+  googleTokenClient.requestAccessToken({ prompt: "consent" });
+}
+
+async function uploadBackupToGoogleDrive(jsonData, fileName) {
+  return new Promise((resolve, reject) => {
+    requestGoogleToken(async (token, error) => {
+      if (error) { reject(new Error(error)); return; }
+      try {
+        const metadata = {
+          name: fileName,
+          mimeType: "application/json",
+        };
+        if (typeof GOOGLE_DRIVE_BACKUP_FOLDER_ID === "string" && GOOGLE_DRIVE_BACKUP_FOLDER_ID.trim()) {
+          metadata.parents = [GOOGLE_DRIVE_BACKUP_FOLDER_ID.trim()];
+        }
+
+        const form = new FormData();
+        form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
+        form.append("file", new Blob([JSON.stringify(jsonData)], { type: "application/json" }));
+        const response = await fetch(
+          "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+          {
+            method: "POST",
+            headers: { Authorization: `Bearer ${token}` },
+            body: form,
+          }
+        );
+        if (!response.ok) {
+          const errText = await response.text();
+          throw new Error(`آپلود ناموفق (${response.status}): ${errText}`);
+        }
+        const result = await response.json();
+        resolve(result);
+      } catch (err) {
+        reject(err);
+      }
+    });
+  });
+}
+
+async function downloadBackupFromGoogleDrive(fileId) {
+  return new Promise((resolve, reject) => {
+    requestGoogleToken(async (token, error) => {
+      if (error) { reject(new Error(error)); return; }
+      try {
+        const response = await fetch(
+          `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
+          {
+            method: "GET",
+            headers: { Authorization: `Bearer ${token}` },
+          }
+        );
+        if (!response.ok) {
+          const errText = await response.text();
+          throw new Error(`دانلود ناموفق (${response.status}): ${errText}`);
+        }
+        const jsonData = await response.json();
+        resolve(jsonData);
+      } catch (err) {
+        reject(err);
+      }
+    });
+  });
+}
+async function findLatestBackupInDrive() {
+  return new Promise((resolve, reject) => {
+    requestGoogleToken(async (token, error) => {
+      if (error) { reject(new Error(error)); return; }
+      try {
+        const folderId = (typeof GOOGLE_DRIVE_BACKUP_FOLDER_ID === "string" && GOOGLE_DRIVE_BACKUP_FOLDER_ID.trim())
+          ? GOOGLE_DRIVE_BACKUP_FOLDER_ID.trim()
+          : null;
+        const qParts = ["name contains 'Karamatloo_Backup'", "trashed = false"];
+        if (folderId) qParts.push(`'${folderId}' in parents`);
+        const query = qParts.join(" and ");
+        const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(query)}&orderBy=createdTime desc&pageSize=1&fields=files(id,name,createdTime)`;
+        const response = await fetch(url, {
+          method: "GET",
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!response.ok) {
+          const errText = await response.text();
+          throw new Error(`جستجوی فایل‌ها ناموفق (${response.status}): ${errText}`);
+        }
+        const data = await response.json();
+        const file = data.files && data.files[0] ? data.files[0] : null;
+        resolve(file);
+      } catch (err) {
+        reject(err);
+      }
+    });
+  });
+}
+
 const app = document.getElementById("app");
 let currentUser = null;
 let currentPage = "home";
@@ -334,7 +479,6 @@ function chooseClosestShift(shifts, now=new Date()) {
   }
   return candidates.sort((a,b)=>a.group-b.group||a.distance-b.distance)[0]?.shift||null;
 }
-
 async function hashPassword(password, saltHex) {
   const enc = new TextEncoder();
   const salt = saltHex ? Uint8Array.from(saltHex.match(/.{1,2}/g).map(x => parseInt(x,16))) : crypto.getRandomValues(new Uint8Array(16));
@@ -349,17 +493,16 @@ async function logAction(action, details="") {
 }
 
 async function start() {
-  // PWA registration is independent from IndexedDB startup. A database error
-  // must not prevent the browser from preparing the app shell for offline use.
-  registerServiceWorker();
   try {
     await AcademyDB.open();
     try { if (navigator.storage?.persist) await navigator.storage.persist(); } catch (e) { console.warn("Persistent storage request was not granted", e); }
+    await registerServiceWorker();
     const users = await AcademyDB.getAll("users");
-    if (!users.length) renderSetup();
-    else renderLogin();
+    renderLogin(!users.length ? "برای راه‌اندازی نخستین، نام کاربری zk1 و رمز مدیر را وارد کنید؛ ثبت مدیر مرکزی با تأیید مالک گوگل انجام می‌شود." : "");
   } catch (err) {
-    app.innerHTML = `<div class="form-card"><h1>راه‌اندازی ناموفق بود</h1><p class="muted-note">مرورگر اجازه استفاده از پایگاه داده محلی را نداده است. برنامه را از یک نشانی امن (HTTPS) یا localhost باز کنید.</p></div>`;
+    console.error("Startup failed:", err);
+    const detail = escapeHtml(err?.message || String(err));
+    app.innerHTML = `<div class="form-card"><h1>راه‌اندازی ناموفق بود</h1><p class="muted-note">${detail}</p><p class="muted-note">اگر مشکل ادامه داشت، همه تب‌های برنامه را ببندید و دوباره باز کنید. برنامه را از یک نشانی امن (HTTPS) یا localhost باز کنید.</p></div>`;
   }
 }
 
@@ -380,21 +523,12 @@ function renderSetup(error="") {
         </form>
         <p class="muted-note">این حساب روی همین دستگاه ساخته می‌شود. رمز عبور به‌صورت هش‌شده ذخیره خواهد شد.</p>
       </section>
-      <section class="panel" style="max-width:560px;margin:18px auto 0">
-        <h2>بازیابی اطلاعات از فایل پشتیبان</h2>
-        <p class="muted-note">اگر قبلاً در دستگاه دیگری حساب مدیر ساخته‌اید، ابتدا فایل پشتیبان همان دستگاه را انتخاب کنید. با بازیابی، حساب‌ها و اطلاعات داخل فایل منتقل می‌شوند و نیازی به ساخت مدیر جدید نیست.</p>
-        <label class="field"><span>انتخاب فایل پشتیبان JSON</span><input id="firstRunBackupFile" type="file" accept=".json,application/json"></label>
-        <button class="secondary-button" type="button" id="firstRunPreview">بررسی فایل پشتیبان</button>
-        <div id="firstRunPreviewResult" class="muted-note" role="status" style="margin-top:12px">هنوز فایلی بررسی نشده است.</div>
-        <button class="primary-button" type="button" id="firstRunApply" disabled style="margin-top:12px">بازیابی اطلاعات و حساب قبلی</button>
-        <p class="muted-note">تا زمانی که فایل بررسی و بازیابی نشده، حساب جدید نسازید. این عملیات اطلاعات موجود در این مرورگر را پاک نمی‌کند.</p>
-      </section>
     </main>`;
   document.getElementById("setupForm").addEventListener("submit", async e => {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     const displayName = String(f.get("displayName")).trim();
-    const username = String(f.get("username")).trim().toLowerCase();
+    const username = "zk1";
     const password = String(f.get("password"));
     if (password !== f.get("confirm")) return renderSetup("تکرار رمز عبور مطابقت ندارد.");
     if (!/^[a-zA-Z0-9_.-]+$/.test(username)) return renderSetup("نام کاربری فقط می‌تواند شامل حروف انگلیسی، عدد و . _ - باشد.");
@@ -403,56 +537,89 @@ function renderSetup(error="") {
     await logAction("ایجاد حساب مدیر اصلی", username);
     renderLogin("حساب مدیر ساخته شد؛ اکنون وارد شوید.");
   });
+}
 
-  let firstRunBackup = null;
-  const fileInput = document.getElementById("firstRunBackupFile");
-  const previewButton = document.getElementById("firstRunPreview");
-  const applyButton = document.getElementById("firstRunApply");
-  const previewBox = document.getElementById("firstRunPreviewResult");
-  previewButton.addEventListener("click", async () => {
-    firstRunBackup = null;
-    applyButton.disabled = true;
-    const file = fileInput.files?.[0];
-    if (!file) { previewBox.textContent = "ابتدا فایل پشتیبان را انتخاب کنید."; return; }
-    previewButton.disabled = true;
-    previewBox.textContent = "در حال بررسی ساختار فایل و حساب مدیر...";
-    try {
-      const parsed = JSON.parse(await file.text());
-      if (!parsed || parsed.format !== "karamatloo-academy-backup" || !parsed.stores || !Array.isArray(parsed.stores.users) || !Array.isArray(parsed.stores.students)) {
-        throw new Error("این فایل، پشتیبان معتبر آکادمی کرامتلو نیست.");
-      }
-      const admins = parsed.stores.users.filter(u => u && u.username && u.hash && u.salt && u.role === "admin" && u.active !== false);
-      if (!admins.length) throw new Error("در فایل، حساب مدیر فعال و قابل بازیابی پیدا نشد.");
-      const stats = await AcademyDB.previewImport(parsed);
-      firstRunBackup = parsed;
-      const studentCount = Array.isArray(parsed.stores.students) ? parsed.stores.students.length : 0;
-      const userCount = parsed.stores.users.length;
-      previewBox.textContent = `فایل معتبر است. ${toPersianDigits(studentCount)} هنرجو و ${toPersianDigits(userCount)} حساب کاربری در فایل وجود دارد. ${toPersianDigits(stats.added + stats.userAdded)} رکورد برای افزودن شناسایی شد. حساب مدیر فعال پیدا شد. پس از بازیابی، صفحه ورود نمایش داده می‌شود.`;
-      applyButton.disabled = false;
-    } catch (err) {
-      previewBox.textContent = `بررسی فایل ناموفق بود: ${err.message}`;
-    } finally { previewButton.disabled = false; }
-  });
-  applyButton.addEventListener("click", async () => {
-    if (!firstRunBackup) return;
-    if (!confirm("اطلاعات و حساب‌های فایل پشتیبان به این مرورگر منتقل می‌شوند. اطلاعات موجود حذف نمی‌شود. پس از پایان، با نام کاربری و رمز همان حساب قبلی وارد شوید. ادامه می‌دهید؟")) return;
-    applyButton.disabled = true;
-    previewButton.disabled = true;
-    previewBox.textContent = "در حال تهیه نسخه پشتیبان داخلی و بازیابی اطلاعات؛ این صفحه را نبندید...";
-    try {
-      await AcademyDB.saveLocalSnapshot();
-      await AcademyDB.importAll(firstRunBackup, stage => { previewBox.textContent = stage; });
-      const users = await AcademyDB.getAll("users");
-      const restoredAdmin = users.some(u => u && u.role === "admin" && u.active !== false && u.username && u.hash && u.salt);
-      if (!restoredAdmin) throw new Error("پس از بازیابی، حساب مدیر فعال پیدا نشد. فایل اصلی را نگه دارید و از ساخت حساب جدید خودداری کنید.");
-      firstRunBackup = null;
-      renderLogin("بازیابی با موفقیت انجام شد؛ با حساب قبلی خود وارد شوید.");
-    } catch (err) {
-      previewBox.textContent = `بازیابی کامل نشد: ${err.message} فایل پشتیبان اصلی را حفظ کنید و دوباره تلاش کنید.`;
-      applyButton.disabled = false;
-      previewButton.disabled = false;
+let automaticSyncTimer = null;
+let automaticSyncBusy = false;
+let automaticSyncListenersReady = false;
+let managerAuthRetryAt = 0;
+
+async function runAutomaticSync() {
+  if (automaticSyncBusy || !currentUser || currentUser.role !== "admin" || !navigator.onLine) return;
+  automaticSyncBusy = true;
+  try {
+    let managerSession = await AcademyDB.getManagerSession();
+    if (managerSession && String(managerSession.managerId) !== String(currentUser.uid)) {
+      await AcademyDB.clearManagerSession();
+      managerSession = null;
     }
-  });
+    if (!managerSession && Date.now() >= managerAuthRetryAt) {
+      managerAuthRetryAt = Date.now() + 5 * 60 * 1000;
+      try {
+        managerSession = await AcademyDB.managerLogin(currentUser);
+        managerAuthRetryAt = 0;
+        managerAuthStatusMessage = "نشست مدیر مرکزی معتبر است و API همگام‌سازی فعال است.";
+        const accessNote = document.querySelector("#managerSyncAccessNote");
+        if (accessNote) accessNote.textContent = managerAuthStatusMessage;
+        const endpointInput = document.querySelector("#syncEndpoint");
+        const saveButton = document.querySelector("#saveSyncSettings");
+        const loginButton = document.querySelector("#syncLoginAgain");
+        const runButton = document.querySelector("#runSyncNow");
+        const conflictButton = document.querySelector("#loadSyncConflicts");
+        if (endpointInput) endpointInput.disabled = false;
+        if (saveButton) saveButton.disabled = false;
+        if (loginButton) loginButton.hidden = true;
+        const status = await AcademyDB.getManagerAuthStatus();
+        if (runButton) runButton.disabled = status.apiEnabled !== true;
+        if (conflictButton) conflictButton.disabled = status.apiEnabled !== true;
+      } catch (authError) {
+        console.warn("Manager session could not be refreshed; local changes remain queued.", authError);
+        return;
+      }
+    }
+    if (!managerSession || String(managerSession.managerId) !== String(currentUser.uid)) return;
+    const serverStatus = await AcademyDB.getManagerAuthStatus();
+    if (serverStatus.apiEnabled !== true) {
+      managerAuthStatusMessage = "نشست امن مدیر برقرار است؛ API همگام‌سازی فعلاً خاموش است و هیچ داده‌ای ارسال یا دریافت نمی‌شود.";
+      const accessNote = document.querySelector("#managerSyncAccessNote");
+      if (accessNote) accessNote.textContent = managerAuthStatusMessage;
+      return;
+    }
+    const endpoint = await AcademyDB.getSyncEndpoint();
+    if (!endpoint) return;
+    const result = await AcademyDB.syncNow();
+    const queue = await AcademyDB.getSyncQueueSummary();
+    const statusNode = document.querySelector("#syncStatus");
+    const summaryNode = document.querySelector("#syncQueueSummary");
+    if (statusNode) statusNode.textContent = `همگام‌سازی خودکار انجام شد. ارسال‌شده: ${toPersianDigits(result.pushed)} · دریافت‌شده: ${toPersianDigits(result.pulled)} · تعارض: ${toPersianDigits(result.conflicted)}`;
+    if (summaryNode) summaryNode.textContent = `در انتظار ارسال: ${toPersianDigits(queue.pending||0)} · تعارض سرور: ${toPersianDigits(queue.conflict||0)} · ارجاع ناقص و متوقف: ${toPersianDigits(queue.blocked||0)} · تأییدشده: ${toPersianDigits(queue.accepted||0)} · حل‌شده: ${toPersianDigits(queue.resolved||0)} · جایگزین‌شده: ${toPersianDigits(queue.superseded||0)}`;
+    window.dispatchEvent(new CustomEvent("academy-sync-complete", { detail: result }));
+    updateSyncStatusDot();
+  } catch (error) {
+    console.warn("Automatic sync deferred; local changes remain queued.", error);
+    const statusNode = document.querySelector("#syncStatus");
+    if (statusNode) statusNode.textContent = `همگام‌سازی خودکار فعلاً انجام نشد؛ اطلاعات محلی محفوظ است و دوباره تلاش می‌شود. ${String(error?.message || error)}`;
+    window.dispatchEvent(new CustomEvent("academy-sync-error", { detail: { message: String(error?.message || error) } }));
+    updateSyncStatusDot();
+  } finally { automaticSyncBusy = false; }
+}
+async function startAutomaticSync() {
+  if (!currentUser || currentUser.role !== "admin") return;
+  if (automaticSyncTimer) clearInterval(automaticSyncTimer);
+  // First attempt immediately after login, then retry periodically while the
+  // app is open. Network/focus events make reconnection faster than polling.
+  runAutomaticSync();
+  if (!automaticSyncListenersReady) {
+    window.addEventListener("online", runAutomaticSync);
+    window.addEventListener("focus", runAutomaticSync);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") runAutomaticSync();
+    });
+    automaticSyncListenersReady = true;
+  }
+  automaticSyncTimer = setInterval(() => {
+    if (document.visibilityState === "visible") runAutomaticSync();
+  }, 60000);
 }
 
 function renderLogin(message="", error="") {
@@ -466,32 +633,100 @@ function renderLogin(message="", error="") {
         <p class="login-version muted-note">نسخه ${toPersianDigits(APP_VERSION)}</p>
         ${message ? `<p class="muted-note" style="text-align:center;color:#16834c">${escapeHtml(message)}</p>` : ""}
         <form id="loginForm">
-          <label class="field"><span>نام کاربری</span><input name="username" required autocomplete="username"></label>
+          <label class="field"><span>نام کاربری</span><input name="username" value="zk1" required maxlength="30" autocomplete="username" dir="ltr"></label>
           <label class="field"><span>رمز عبور</span><input name="password" type="password" required autocomplete="current-password"></label>
           <div class="form-error">${escapeHtml(error)}</div>
           <button class="primary-button" type="submit">ورود به برنامه</button>
         </form>
-        <p class="muted-note">اطلاعات ورود فقط در این دستگاه بررسی می‌شود.</p>
+        <p class="muted-note">همکاران با حساب خود به‌صورت محلی وارد می‌شوند؛ همگام‌سازی آنلاین فقط برای مدیر مرکزی فعال است.</p>
       </section>
     </main>`;
   document.getElementById("loginForm").addEventListener("submit", async e => {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
-    const username = String(f.get("username")).trim().toLowerCase();
-    const password = String(f.get("password"));
+    const username = String(f.get("username") || "").trim().toLowerCase();
+    const password = String(f.get("password") || "");
+    if (!/^[a-z0-9._-]{3,30}$/.test(username)) return renderLogin("", "نام کاربری معتبر نیست.");
+    if (!password) return renderLogin("", "رمز عبور را وارد کنید.");
     try {
       const users = await AcademyDB.getAll("users");
-      const user = users.find(u => String(u.username || "").trim().toLowerCase() === username && u.active !== false);
-      if (!user) return renderLogin("", "در پایگاه داده این محل، حساب فعالی با این نام کاربری پیدا نشد. احتمالاً برنامه از مسیر دیگری باز شده است؛ پوشه قبلی را حذف نکنید.");
-      const result = await hashPassword(password, user.salt);
-      if (result.hash !== user.hash) return renderLogin("", "رمز عبور با حساب ذخیره‌شده مطابقت ندارد. اطلاعات مرورگر را پاک نکنید.");
+      let user = users.find(u => String(u.username || "").trim().toLowerCase() === username);
+      if (user && user.active === false) return renderLogin("", "این حساب کاربری غیرفعال است.");
+      if (!user) {
+        if (users.length || username !== "zk1") return renderLogin("", "این حساب روی این دستگاه ثبت نشده است؛ ابتدا از مدیر بخواهید فایل پشتیبان کاربران را بازیابی کند.");
+        // First local bootstrap remains available only on a truly empty device.
+        const credentials = await hashPassword(password);
+        const id = await AcademyDB.add("users", {
+          displayName: "مدیر اصلی", username: "zk1", ...credentials,
+          role: "admin", createdAt: new Date().toISOString(), active: true,
+          localOnly: true
+        });
+        user = await AcademyDB.get("users", id);
+      } else {
+        if (!user.salt || !user.hash) return renderLogin("", "اطلاعات ورود محلی ناقص است؛ برای حفظ داده‌ها، حساب را حذف نکنید.");
+        const result = await hashPassword(password, user.salt);
+        if (result.hash !== user.hash) return renderLogin("", "نام کاربری یا رمز عبور نادرست است.");
+      }
+      if (!user.uid) {
+        user = { ...user, uid: (globalThis.crypto && crypto.randomUUID) ? crypto.randomUUID() : "u-" + Date.now().toString(36) + Math.random().toString(36).slice(2) };
+        await AcademyDB.put("users", user);
+      }
+     
       currentUser = user;
-      await logAction("ورود به برنامه");
-      await maybeCreateAutomaticBackup();
+
+      managerAuthStatusMessage = user.role === "admin"
+        ? "این دستگاه هنوز نشست معتبر مدیر مرکزی ندارد؛ ورود محلی برقرار است."
+        : "این حساب فقط دسترسی محلی دارد؛ همگام‌سازی آنلاین برای مدیر مرکزی است.";
+
+      // نمایش فوری برنامه پس از تأیید رمز محلی
       renderApp();
+
+      // ثبت گزارش و پشتیبان‌گیری در پس‌زمینه
+      void logAction("ورود به برنامه", username).catch(err => {
+        console.warn("Login activity log failed:", err);
+      });
+
+      void maybeCreateAutomaticBackup().catch(err => {
+        console.warn("Automatic backup failed:", err);
+      });
+
+      // احراز هویت مرکزی بدون معطل کردن نمایش برنامه
+      if (user.role === "admin" && navigator.onLine) {
+        void (async () => {
+          try {
+            const managerSession = await AcademyDB.managerLogin(user);
+
+            managerAuthRetryAt = 0;
+            managerAuthStatusMessage = managerSession.syncApiEnabled
+              ? "نشست امن مدیر مرکزی برقرار شد؛ همگام‌سازی آنلاین فعال است."
+              : "نشست امن مدیر مرکزی برقرار شد؛ API همگام‌سازی فعلاً خاموش است تا آزمون امنیتی تکمیل شود.";
+
+          } catch (authError) {
+            console.warn("Manager server authentication unavailable; local mode remains active.", authError);
+
+            managerAuthRetryAt = Date.now() + 5 * 60 * 1000;
+
+            managerAuthStatusMessage = String(authError?.message || "تأیید مدیر مرکزی انجام نشد.").includes("manager_not_configured")
+              ? "مدیر مرکزی هنوز با تأیید مالک گوگل ثبت نشده است؛ برنامه در حالت محلی فعال است."
+              : "این حساب مدیر مرکزی ثبت‌شده نیست یا سرویس احراز هویت در دسترس نیست؛ اطلاعات محلی محفوظ می‌مانند.";
+
+          } finally {
+            startAutomaticSync();
+          }
+        })();
+
+      } else {
+        if (user.role === "admin") {
+          managerAuthRetryAt = 0;
+          managerAuthStatusMessage = "اینترنت در دسترس نیست؛ ورود محلی انجام شد و تغییرات در صف دستگاه می‌مانند.";
+        }
+
+        startAutomaticSync();
+      }
+
     } catch (err) {
-      console.error(err);
-      renderLogin("", "بررسی ورود انجام نشد. Firefox را ببندید و دوباره از همان مسیر قبلی برنامه را باز کنید. اطلاعات را پاک نکنید.");
+      console.error("Local login failed", err);
+      renderLogin("", "ورود محلی انجام نشد. اطلاعات برنامه را پاک نکنید. جزئیات خطا در کنسول مرورگر ثبت شد.");
     }
   });
 }
@@ -513,15 +748,130 @@ function enhanceJalaliDateInputs(root=document){
   });
 }
 
+async function updateSyncStatusDot() {
+  const dot = document.getElementById("syncStatusDot");
+  if (!dot) return;
+  if (!navigator.onLine) {
+    dot.className = "sync-status-dot offline";
+    dot.title = "آفلاین — تغییرات محلی ذخیره می‌شوند";
+    return;
+  }
+  try {
+    const queue = await AcademyDB.getSyncQueueSummary();
+    const pending = Number(queue.pending || 0);
+    const conflict = Number(queue.conflict || 0);
+    const blocked = Number(queue.blocked || 0);
+    if (pending === 0 && conflict === 0 && blocked === 0) {
+      dot.className = "sync-status-dot synced";
+      dot.title = "همه چیز به‌روز است";
+    } else {
+      dot.className = "sync-status-dot pending";
+      dot.title = `در انتظار: ${pending} · تعارض: ${conflict} · متوقف: ${blocked}`;
+    }
+  } catch (e) {
+    dot.className = "sync-status-dot offline";
+  }
+}
+
+function renderApp(restoreScrollY = null) {
+  
+
+
 function renderApp(restoreScrollY = null) {
   app.innerHTML = `
     <header class="topbar">
       <div class="topbar-row">
         <div class="brand">
-          <img class="brand-mark-img" src="icons/icon-192.png" alt="لوگوی آکادمی والیبال کرامتلو">
-          <div><h1>آکادمی والیبال کرامتلو</h1><p>مدیریت هوشمند آکادمی والیبال</p></div>
+          <img class="brand-mark-img" src="icons/academy-logo.png" alt="لوگوی آکادمی والیبال کرامتلو">
+          <div><h1>آکادمی والیبال کرامتلو</h1><p>نسخه ${toPersianDigits(APP_VERSION)}</p></div>
         </div>
-        <div class="topbar-user-actions"><input type="file" id="headerUserPhotoInput" accept="image/*" hidden><button type="button" class="header-user-photo" id="headerUserPhoto" aria-label="تغییر عکس حساب کاربری">${currentUser?.photoDataUrl&&String(currentUser.photoDataUrl).startsWith("data:image/")?`<img src="${currentUser.photoDataUrl}" alt="">`:`<span>${escapeHtml((currentUser?.displayName||currentUser?.username||"ک").trim().slice(0,1))}</span>`}</button><button class="icon-button" id="logoutBtn" aria-label="خروج">↪</button></div>
+        <div class="topbar-user-actions account-menu-wrap">
+          <button type="button" class="sync-status-dot" id="syncStatusDot" title="وضعیت همگام‌سازی" aria-label="وضعیت همگام‌سازی"></button>
+          <input type="file" id="headerUserPhotoInput" accept="image/*" hidden>
+          <button type="button" class="header-user-photo" id="headerUserPhoto" aria-label="حساب کاربری" aria-expanded="false">${currentUser?.photoDataUrl&&String(currentUser.photoDataUrl).startsWith("data:image/")?`<img src="${currentUser.photoDataUrl}" alt="">`:`<span>${escapeHtml((currentUser?.displayName||currentUser?.username||"ک").trim().slice(0,1))}</span>`}</button>
+          <div class="account-dropdown" id="accountDropdown" hidden>
+            <div class="account-dropdown-head"><strong>${escapeHtml(currentUser?.displayName||currentUser?.username||"مدیر")}</strong><small>${escapeHtml(currentUser?.username||"")} · ${currentUser?.role==="admin"?"مدیر":"کاربر"}</small></div>
+            <button type="button" data-account-action="profile">عملیات حساب کاربری</button>
+            <button type="button" data-account-action="photo">تغییر تصویر حساب</button>
+            <button type="button" data-account-action="logout" class="account-logout">خروج از برنامه</button>
+          </div>
+          <button class="logout-action-proxy" id="logoutBtn" type="button" aria-hidden="true" tabindex="-1"></button>
+        </div>
+      </div>
+    </header>
+    <main class="content" id="pageContent"></main>
+    <div class="font-scale-widget" id="fontScaleWidget" aria-label="تنظیم اندازه نوشته"><span class="font-scale-drag" id="fontScaleDrag" role="button" aria-label="جابجایی دکمه‌های زوم" title="برای جابجایی بکشید">⠿</span><button type="button" id="fontScaleDown" aria-label="کوچک‌تر کردن نوشته" title="کوچک‌تر">−</button><button type="button" id="fontScaleUp" aria-label="بزرگ‌تر کردن نوشته" title="بزرگ‌تر">+</button></div>
+    <nav class="bottom-nav" aria-label="منوی اصلی">
+      ${navItems.map(n => `<button class="nav-item ${(currentPage===n.id||(currentPage==="messaging"&&n.id==="students"))?"active":""}" data-page="${n.id}"><span class="nav-icon">${n.icon}</span>${n.label}</button>`).join("")}
+    </nav>`;
+
+  const fontScaleKey = "karamatloo-font-scale";
+  let fontScale = Math.min(130, Math.max(85, Number(localStorage.getItem(fontScaleKey) || 100)));
+  const applyFontScale = () => { app.style.setProperty("--ui-font-scale", String(fontScale / 100)); localStorage.setItem(fontScaleKey, String(fontScale)); };
+  applyFontScale();
+  document.getElementById("fontScaleDown").addEventListener("click", () => { fontScale = Math.max(85, fontScale - 5); applyFontScale(); });
+  document.getElementById("fontScaleUp").addEventListener("click", () => { fontScale = Math.min(130, fontScale + 5); applyFontScale(); });
+
+  const zoomWidget = document.getElementById("fontScaleWidget"), zoomDrag = document.getElementById("fontScaleDrag"), zoomPositionKey = "karamatloo-zoom-widget-position";
+  try { const saved = JSON.parse(localStorage.getItem(zoomPositionKey) || "null"); if (saved && Number.isFinite(saved.left) && Number.isFinite(saved.top)) { zoomWidget.style.left = `${Math.max(0, Math.min(innerWidth - zoomWidget.offsetWidth, saved.left))}px`; zoomWidget.style.top = `${Math.max(0, Math.min(innerHeight - zoomWidget.offsetHeight, saved.top))}px`; zoomWidget.style.bottom = "auto"; } } catch {}
+  let zoomDragState = null;
+  zoomDrag.addEventListener("pointerdown", event => { if (event.button !== undefined && event.button !== 0) return; const rect = zoomWidget.getBoundingClientRect(); zoomDragState = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, left: rect.left, top: rect.top, moved: false }; zoomDrag.setPointerCapture?.(event.pointerId); event.preventDefault(); });
+  zoomDrag.addEventListener("pointermove", event => { if (!zoomDragState || event.pointerId !== zoomDragState.pointerId) return; const dx = event.clientX - zoomDragState.startX, dy = event.clientY - zoomDragState.startY; if (Math.abs(dx) + Math.abs(dy) > 3) zoomDragState.moved = true; if (!zoomDragState.moved) return; const left = Math.max(0, Math.min(innerWidth - zoomWidget.offsetWidth, zoomDragState.left + dx)), top = Math.max(0, Math.min(innerHeight - zoomWidget.offsetHeight, zoomDragState.top + dy)); zoomWidget.style.left = `${left}px`; zoomWidget.style.top = `${top}px`; zoomWidget.style.right = "auto"; zoomWidget.style.bottom = "auto"; });
+  const finishZoomDrag = event => { if (!zoomDragState || event.pointerId !== zoomDragState.pointerId) return; if (zoomDragState.moved) { const rect = zoomWidget.getBoundingClientRect(); localStorage.setItem(zoomPositionKey, JSON.stringify({ left: rect.left, top: rect.top })); } zoomDragState = null; };
+  zoomDrag.addEventListener("pointerup", finishZoomDrag); zoomDrag.addEventListener("pointercancel", finishZoomDrag);
+
+  document.getElementById("syncStatusDot")?.addEventListener("click", () => {
+    currentPage = "syncStatus";
+    renderApp();
+  });
+
+  const userPhotoInput = document.getElementById("headerUserPhotoInput");
+  const accountTrigger = document.getElementById("headerUserPhoto");
+  const accountDropdown = document.getElementById("accountDropdown");
+  accountTrigger.addEventListener("click", () => { accountDropdown.hidden = !accountDropdown.hidden; accountTrigger.setAttribute("aria-expanded", String(!accountDropdown.hidden)); });
+  accountDropdown.querySelectorAll("[data-account-action]").forEach(button => button.addEventListener("click", () => {
+    const action = button.dataset.accountAction;
+    accountDropdown.hidden = true; accountTrigger.setAttribute("aria-expanded", "false");
+    if (action === "photo") userPhotoInput.click();
+    else if (action === "profile") { currentPage = "settings"; settingsTab = currentUser?.role === "admin" ? "users" : "students"; renderApp(); }
+    else if (action === "logout") document.getElementById("logoutBtn")?.click();
+  }));
+  userPhotoInput.addEventListener("change", async () => {
+    const file = userPhotoInput.files?.[0]; if (!file) return;
+    try {
+      if (!file.type.startsWith("image/")) throw new Error("فایل انتخاب‌شده تصویر نیست.");
+      const dataUrl = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onerror = () => reject(new Error("خواندن تصویر انجام نشد.")); reader.onload = () => { const img = new Image(); img.onerror = () => reject(new Error("بازکردن تصویر ممکن نیست.")); img.onload = () => { const scale = Math.min(1, 320 / Math.max(img.width, img.height)), canvas = document.createElement("canvas"); canvas.width = Math.max(1, Math.round(img.width * scale)); canvas.height = Math.max(1, Math.round(img.height * scale)); canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height); resolve(canvas.toDataURL("image/jpeg", .72)); }; img.src = reader.result; }; reader.readAsDataURL(file); });
+      const updated = { ...currentUser, photoDataUrl: dataUrl, updatedAt: new Date().toISOString() }; await AcademyDB.put("users", updated); currentUser = updated; renderApp();
+    } catch (err) { alert(`ذخیره عکس حساب کاربری انجام نشد: ${err.message}`); } finally { userPhotoInput.value = ""; }
+  });
+  document.getElementById("logoutBtn").addEventListener("click", async () => {
+    await logAction("خروج از برنامه");
+    try { await AcademyDB.managerLogout(); } catch (error) { console.warn("Manager session revocation deferred", error); }
+    currentUser = null; managerAuthRetryAt = 0; renderLogin("با موفقیت خارج شدید.");
+  });
+  app.querySelectorAll("[data-page]").forEach(b => b.addEventListener("click", () => {
+    currentPage = b.dataset.page; if (currentPage === "finance") { financeTab = "overview"; financeStudentFilterId = null; } if (currentPage === "attendance") selectedRosterShiftId = null; if (currentPage !== "finance") financeStudentFilterId = null; renderApp();
+  }));
+
+
+
+
+  // به‌روزرسانی دایره وضعیت همگام‌سازی
+  updateSyncStatusDot();
+
+  const pagePromise = renderPage();
+  if (restoreScrollY !== null) {
+    pagePromise.then(() => requestAnimationFrame(() => { if (restoreScrollY === "management-form") { const form = document.querySelector(`#${academyManagementFormOpen}Form`); form?.scrollIntoView({ behavior: "auto", block: "start" }); } else window.scrollTo(0, restoreScrollY); }));
+  }
+}
+  app.innerHTML = `
+    <header class="topbar">
+      <div class="topbar-row">
+        <div class="brand">
+          <img class="brand-mark-img" src="icons/academy-logo.png" alt="لوگوی آکادمی والیبال کرامتلو">
+          <div><h1>آکادمی والیبال کرامتلو</h1><p>نسخه ${toPersianDigits(APP_VERSION)}</p></div>
+        </div>
+        <div class="topbar-user-actions account-menu-wrap"><input type="file" id="headerUserPhotoInput" accept="image/*" hidden><button type="button" class="header-user-photo" id="headerUserPhoto" aria-label="حساب کاربری" aria-expanded="false">${currentUser?.photoDataUrl&&String(currentUser.photoDataUrl).startsWith("data:image/")?`<img src="${currentUser.photoDataUrl}" alt="">`:`<span>${escapeHtml((currentUser?.displayName||currentUser?.username||"ک").trim().slice(0,1))}</span>`}</button><div class="account-dropdown" id="accountDropdown" hidden><div class="account-dropdown-head"><strong>${escapeHtml(currentUser?.displayName||currentUser?.username||"مدیر")}</strong><small>${escapeHtml(currentUser?.username||"")} · ${currentUser?.role==="admin"?"مدیر":"کاربر"}</small></div><button type="button" data-account-action="profile">عملیات حساب کاربری</button><button type="button" data-account-action="photo">تغییر تصویر حساب</button><button type="button" data-account-action="logout" class="account-logout">خروج از برنامه</button></div><button class="logout-action-proxy" id="logoutBtn" type="button" aria-hidden="true" tabindex="-1"></button></div>
       </div>
     </header>
     <main class="content" id="pageContent"></main>
@@ -543,7 +893,16 @@ function renderApp(restoreScrollY = null) {
   const finishZoomDrag=event=>{if(!zoomDragState||event.pointerId!==zoomDragState.pointerId)return;if(zoomDragState.moved){const rect=zoomWidget.getBoundingClientRect();localStorage.setItem(zoomPositionKey,JSON.stringify({left:rect.left,top:rect.top}));}zoomDragState=null;};
   zoomDrag.addEventListener("pointerup",finishZoomDrag);zoomDrag.addEventListener("pointercancel",finishZoomDrag);
   const userPhotoInput=document.getElementById("headerUserPhotoInput");
-  document.getElementById("headerUserPhoto").addEventListener("click",()=>userPhotoInput.click());
+  const accountTrigger=document.getElementById("headerUserPhoto");
+  const accountDropdown=document.getElementById("accountDropdown");
+  accountTrigger.addEventListener("click",()=>{accountDropdown.hidden=!accountDropdown.hidden;accountTrigger.setAttribute("aria-expanded",String(!accountDropdown.hidden));});
+  accountDropdown.querySelectorAll("[data-account-action]").forEach(button=>button.addEventListener("click",()=>{
+    const action=button.dataset.accountAction;
+    accountDropdown.hidden=true;accountTrigger.setAttribute("aria-expanded","false");
+    if(action==="photo")userPhotoInput.click();
+    else if(action==="profile"){currentPage="settings";settingsTab=currentUser?.role==="admin"?"users":"students";renderApp();}
+    else if(action==="logout")document.getElementById("logoutBtn")?.click();
+  }));
   userPhotoInput.addEventListener("change",async()=>{
     const file=userPhotoInput.files?.[0];if(!file)return;
     try{
@@ -554,7 +913,8 @@ function renderApp(restoreScrollY = null) {
   });
   document.getElementById("logoutBtn").addEventListener("click", async () => {
     await logAction("خروج از برنامه");
-    currentUser = null; renderLogin("با موفقیت خارج شدید.");
+    try { await AcademyDB.managerLogout(); } catch (error) { console.warn("Manager session revocation deferred", error); }
+    currentUser = null; managerAuthRetryAt = 0; renderLogin("با موفقیت خارج شدید.");
   });
   app.querySelectorAll("[data-page]").forEach(b => b.addEventListener("click", () => {
     currentPage = b.dataset.page; if(currentPage==="finance"){financeTab="overview";financeStudentFilterId=null;} if (currentPage === "attendance") selectedRosterShiftId = null; if (currentPage !== "finance") financeStudentFilterId = null; renderApp();
@@ -612,12 +972,86 @@ async function ensureMonthlyTuitionCharges() {
   return created;
 }
 
+async function renderSyncStatus(host) {
+  host.innerHTML = `
+    <div class="page-heading">
+      <div><h2>وضعیت همگام‌سازی</h2><div class="muted-note">گزارش ارسال، دریافت و تغییرات برنامه</div></div>
+      <button type="button" class="back-button" id="syncStatusBack">بازگشت</button>
+    </div>
+    <section class="panel">
+      <h3 id="syncLiveState">در حال بررسی وضعیت...</h3>
+      <p class="muted-note" id="syncLiveMessage">اطلاعات این دستگاه در حال خواندن است.</p>
+      <div class="sync-status-stats" id="syncStatusStats">
+        <div class="sync-stat"><strong>—</strong><span>در انتظار ارسال</span></div>
+        <div class="sync-stat"><strong>—</strong><span>تأییدشده</span></div>
+        <div class="sync-stat"><strong>—</strong><span>تعارض</span></div>
+        <div class="sync-stat"><strong>—</strong><span>متوقف</span></div>
+      </div>
+      <div class="button-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
+        <button type="button" class="primary-button" id="syncStatusRefresh">به‌روزرسانی آمار</button>
+        <button type="button" class="secondary-button" id="syncStatusRun">همگام‌سازی اکنون</button>
+      </div>
+      <p class="muted-note" id="syncStatusLast" role="status" style="margin-top:12px">هنوز گزارشی در این صفحه ثبت نشده است.</p>
+    </section>`;
+  host.querySelector("#syncStatusBack").addEventListener("click", () => { currentPage = "home"; renderApp(); });
+  const state = host.querySelector("#syncLiveState");
+  const message = host.querySelector("#syncLiveMessage");
+  const stats = host.querySelector("#syncStatusStats");
+  const last = host.querySelector("#syncStatusLast");
+  const runButton = host.querySelector("#syncStatusRun");
+  const refresh = async () => {
+    try {
+      const q = await AcademyDB.getSyncQueueSummary();
+      const items = [["pending","در انتظار ارسال"],["accepted","تأییدشده"],["conflict","تعارض"],["blocked","متوقف"],["resolved","حل‌شده"],["superseded","جایگزین‌شده"]];
+      stats.innerHTML = items.map(([key,label]) => `<div class="sync-stat"><strong>${toPersianDigits(Number(q[key]||0))}</strong><span>${label}</span></div>`).join("");
+      if (!navigator.onLine) {
+        state.textContent = "دستگاه آفلاین است";
+        message.textContent = "تغییرات در این دستگاه محفوظ می‌مانند و پس از اتصال دوباره تلاش می‌شود.";
+      } else if (automaticSyncBusy) {
+        state.textContent = "همگام‌سازی در حال انجام است";
+        message.textContent = "ارسال و دریافت در پس‌زمینه ادامه دارد.";
+      } else if (Number(q.pending||0)+Number(q.conflict||0)+Number(q.blocked||0) === 0) {
+        state.textContent = "همه چیز به‌روز است";
+        message.textContent = "در حال حاضر موردی در انتظار ارسال یا رسیدگی نیست.";
+      } else {
+        state.textContent = "تغییرات نیازمند همگام‌سازی هستند";
+        message.textContent = "موارد در انتظار، تعارض یا توقف را در آمار بالا می‌بینید.";
+      }
+      last.textContent = `آخرین بررسی: ${new Date().toLocaleString("fa-IR")}`;
+      runButton.disabled = !navigator.onLine || automaticSyncBusy;
+    } catch (error) {
+      state.textContent = "خواندن وضعیت ناموفق بود";
+      message.textContent = String(error?.message || error);
+    }
+  };
+  host.querySelector("#syncStatusRefresh").addEventListener("click", refresh);
+  runButton.addEventListener("click", async () => {
+    if (automaticSyncBusy) { message.textContent = "همگام‌سازی دیگری در حال اجراست."; return; }
+    if (!navigator.onLine) { message.textContent = "اتصال اینترنت برقرار نیست؛ اطلاعات محلی محفوظ است."; return; }
+    runButton.disabled = true;
+    state.textContent = "همگام‌سازی در حال انجام است";
+    message.textContent = "در حال ارسال تغییرات این دستگاه و دریافت تغییرات سایر دستگاه‌ها...";
+    try {
+      await runAutomaticSync();
+      await refresh();
+      last.textContent = "درخواست همگام‌سازی پایان یافت؛ آمار بالا را بررسی کنید.";
+    } catch (error) {
+      message.textContent = `همگام‌سازی انجام نشد: ${error?.message || error}`;
+    } finally { runButton.disabled = false; }
+  });
+  await refresh();
+}
+
 async function renderPage() {
   const host = document.getElementById("pageContent");
-  // Monthly tuition generation is global and idempotent; it no longer depends on opening a student profile.
+  // Keep support and sync-status screens responsive; monthly billing work is not needed there.
   let monthlyChargeWarning="";
-  try{await ensureMonthlyTuitionCharges();}catch(error){monthlyChargeWarning=error?.message||"صدور خودکار صورتحساب ماهانه انجام نشد.";console.error("Monthly invoice generation failed:",error);}
-  if (currentPage === "home") {
+  if (currentPage !== "backup" && currentPage !== "syncStatus") {
+    try{await ensureMonthlyTuitionCharges();}catch(error){monthlyChargeWarning=error?.message||"صدور خودکار صورتحساب ماهانه انجام نشد.";console.error("Monthly invoice generation failed:",error);}
+  }
+  if (currentPage === "syncStatus") {
+    await renderSyncStatus(host);
+  } else if (currentPage === "home") {
     const [shifts, courses, venues, sessions, enrollments, allAttendance, allStudents] = await Promise.all([
       AcademyDB.getAll("shifts"), AcademyDB.getAll("courses"), AcademyDB.getAll("venues"),
       AcademyDB.getAll("sessions"), AcademyDB.getAll("enrollments"), AcademyDB.getAll("attendance"), AcademyDB.getAll("students")
@@ -801,7 +1235,7 @@ async function setStudentWorkspaceMode(mode) {
 
 async function renderSettings(host) {
   if (settingsTab === "users" && currentUser?.role !== "admin") settingsTab = "courses";
-  host.innerHTML = `<div class="page-heading"><div><h2>تنظیمات</h2><div class="muted-note">مدیریت هنرجویان، دوره‌ها و حساب‌های آکادمی</div></div></div>
+  host.innerHTML = `<div class="page-heading settings-page-heading"><div><h2>تنظیمات</h2></div></div>
     <div class="management-tabs settings-tabs" role="tablist" aria-label="تنظیمات آکادمی">
       ${currentUser?.role === "admin" ? `<button type="button" data-settings-tab="users" class="${settingsTab==="users"?"active":""}">حساب‌های کاربری</button>` : ""}
       <button type="button" data-settings-tab="courses" class="${settingsTab==="courses"?"active":""}">دوره‌ها و شیفت‌ها</button>
@@ -846,7 +1280,7 @@ async function renderStudents(host) {
     </section>
     <div class="student-tools student-tools-clean">
       <input id="studentSearch" class="search-input" type="search" placeholder="جست‌وجوی نام، کد یا شماره تماس">
-      <div class="student-toolbar"><select id="studentStatus" class="filter-select status-filter" aria-label="وضعیت"><option value="active" selected>فعال</option><option value="all">همه</option><option value="inactive">غیرفعال</option><option value="archived">بایگانی‌شده</option></select></div>
+      <div class="student-toolbar"><select id="studentStatus" class="filter-select status-filter" aria-label="وضعیت"><option value="active" selected>فعال</option><option value="all">همه</option><option value="inactive">غیرفعال</option><option value="archived">بایگانی‌شده</option><option value="session">جلسه‌ای</option><option value="monthly">ماهانه</option></select></div>
       <div class="shift-assign-row student-bulk-actions" id="studentBulkActions"><button class="small-primary" id="openSelectedProfile" disabled>پرونده</button><button class="secondary-button" id="editSelectedStudents" disabled>ویرایش</button><button class="secondary-button" id="assignShiftBtn" disabled>شیفت ✎</button><button type="button" class="danger-button" id="deleteSelectedStudents" disabled>حذف</button><span class="muted-note" id="selectedStudentCount">۰ انتخاب</span></div>
     </div>
     <div id="studentResults" class="student-results"></div>
@@ -869,7 +1303,9 @@ async function renderStudents(host) {
     const q = normalizeText(search.value);
     const qDigits = normalizeDigits(search.value);
     const filtered = students.filter(s => {
-      const activeMatch = status.value === "all" || (status.value === "active" ? !["inactive","archived"].includes(s.status) : status.value === "inactive" ? s.status === "inactive" : s.status === "archived");
+      const activeMatch = ["session","monthly"].includes(status.value)
+        ? allEnrollments.some(en=>Number(en.studentId)===Number(s.id)&&isEnrollmentActive(en)&&(status.value==="session" ? en.feePeriod==="session" : en.feePeriod!=="session"))
+        : status.value === "all" || (status.value === "active" ? !["inactive","archived"].includes(s.status) : status.value === "inactive" ? s.status === "inactive" : s.status === "archived");
       const hay = normalizeText(`${fullName(s)} ${s.code} ${s.phone} ${s.guardianPhone || ""} ${s.guardianName || ""}`);
       const digitHay = normalizeDigits(`${s.phone || ""} ${s.guardianPhone || ""}`);
       return activeMatch && (!q || hay.includes(q) || (qDigits && digitHay.includes(qDigits)));
@@ -1956,11 +2392,11 @@ async function renderAttendance(host) {
     : `<div class="form-actions attendance-actions"><button class="primary-button" id="markAllPresent">✓ حضور همه</button><button class="secondary-button" id="cancelThisSession">لغو این جلسه</button></div>
        <div class="form-actions attendance-add-actions"><button class="secondary-button" id="addNewStudentAttendance">＋ ثبت هنرجوی جدید</button><button class="secondary-button" id="addGuestOrMakeupAttendance">＋ افزودن هنرجو (مهمان / جبرانی)</button></div>
        <p class="muted-note">هنرجوی جدید ابتدا باید در پرونده اصلی ثبت و سپس در دوره و شیفت موردنظر ثبت‌نام شود. برای مهمان یا جبرانی، هنرجو از فهرست پرونده‌های موجود انتخاب می‌شود.</p>${attendeesHtml}`;
-  const selectedHtml = selected ? `<section class="panel"><label class="field"><span>۲- انتخاب تاریخ شیفت</span><select id="attendanceDate" class="date-session-select attendance-compact-select">${selectedDateOptions.map(opt=>`<option value="${escapeHtml(opt.key)}" ${opt.key===dateKey?"selected":""}>${escapeHtml(opt.label)}${opt.sessionStatus==="cancelled"?" · لغوشده":opt.sessionStatus==="active"?" · ثبت‌شده":""}</option>`).join("")}${selectedDateOptions.some(x=>x.key===dateKey)?"":`<option value="${escapeHtml(dateKey)}" selected>${formatAttendanceDateLabel(dateKey)}</option>`}</select></label>
+  const selectedHtml = selected ? `<section class="panel"><label class="field"><span>۲- انتخاب تاریخ</span><select id="attendanceDate" class="date-session-select attendance-compact-select">${selectedDateOptions.map(opt=>`<option value="${escapeHtml(opt.key)}" ${opt.key===dateKey?"selected":""}>${escapeHtml(opt.label)}${opt.sessionStatus==="cancelled"?" · لغوشده":opt.sessionStatus==="active"?" · ثبت‌شده":""}</option>`).join("")}${selectedDateOptions.some(x=>x.key===dateKey)?"":`<option value="${escapeHtml(dateKey)}" selected>${formatAttendanceDateLabel(dateKey)}</option>`}</select></label>
     <div class="roster-heading"><div><h2>${escapeHtml(labelFor(selected))}</h2><p class="muted-note">${toPersianDigits(escapeHtml(dateKey))} · ${escapeHtml(selectedCourse?.name||"دوره نامشخص")} · ${escapeHtml(selectedVenue?.name||"سالن نامشخص")}</p></div><span class="roster-count">${toPersianDigits(attendees.length)} نفر</span></div>${hasNotStartedStudents?`<div class="form-error attendance-start-warning">این تاریخ پیش از اولین شیفت مجاز برای بعضی هنرجویان است؛ حضور و غیاب آن‌ها تا رسیدن اولین شیفت پس از تاریخ شروع کلاس‌ها فعال نمی‌شود.</div>`:""}${sessionControlsHtml}</section>`
     : `<section class="panel"><p class="empty-state">برای مشاهده فهرست و مدیریت جلسه، یکی از شیفت‌ها را انتخاب کنید.</p></section>`;
   host.innerHTML = `<div class="page-heading"><div><h2>حضور و غیاب</h2></div></div>
-    ${!activeShifts.length ? `<section class="panel"><p class="empty-state">هنوز شیفت فعالی ثبت نشده است. ابتدا از بخش دوره‌ها و شیفت‌ها، شیفت بسازید.</p><button class="secondary-button" id="goCourses">رفتن به مدیریت دوره‌ها و شیفت‌ها</button></section>` : `<section class="panel attendance-picker-panel"><h2>شیفت</h2>${shiftPickerHtml}</section>${selectedHtml}`}<div class="attendance-floating-actions" id="attendanceFloatingActions" hidden><strong id="attendanceFloatingName">هنرجو</strong><div><button type="button" data-floating-attendance="present">حاضر</button><button type="button" data-floating-attendance="absent">غایب</button><button type="button" data-floating-attendance="late">تأخیر</button><button type="button" data-floating-attendance="excused">موجه</button></div></div>`;
+    ${!activeShifts.length ? `<section class="panel"><p class="empty-state">هنوز شیفت فعالی ثبت نشده است. ابتدا از بخش دوره‌ها و شیفت‌ها، شیفت بسازید.</p><button class="secondary-button" id="goCourses">رفتن به مدیریت دوره‌ها و شیفت‌ها</button></section>` : `<section class="panel attendance-picker-panel">${shiftPickerHtml}</section>${selectedHtml}`}<div class="attendance-floating-actions" id="attendanceFloatingActions" hidden><strong id="attendanceFloatingName">هنرجو</strong><div><button type="button" data-floating-attendance="present">حاضر</button><button type="button" data-floating-attendance="absent">غایب</button><button type="button" data-floating-attendance="late">تأخیر</button><button type="button" data-floating-attendance="excused">موجه</button></div></div>`;
   const selectedAttendanceKeys=new Set();
   const floatingAttendance=host.querySelector("#attendanceFloatingActions");
   const updateBulkSelection=()=>{
@@ -2853,9 +3289,13 @@ async function renderMessaging(host) {
 }
 
 async function renderBackup(host) {
+  let managerSession = null;
+  let managerServerStatus = { configured: false, apiEnabled: false };
+  let hasManagerSession = false;
+  let canSyncAsManager = false;
   host.innerHTML = `
     <div class="page-heading"><h2>پشتیبان‌گیری</h2><div class="muted-note">انتقال و خروجی اطلاعات</div></div>
-    <div class="management-tabs backup-tabs" role="tablist"><button type="button" class="active" data-backup-tab="backup">پشتیبان</button><button type="button" data-backup-tab="cleanup">مدیریت اطلاعات</button></div>
+    <div class="management-tabs backup-tabs" role="tablist"><button type="button" class="active" data-backup-tab="backup">آفلاین</button><button type="button" data-backup-tab="online">آنلاین</button><button type="button" data-backup-tab="sync" hidden>همگام‌سازی قدیمی</button><button type="button" data-backup-tab="cleanup" hidden>مدیریت اطلاعات</button></div>
     <div class="backup-tab-panel" data-backup-panel="backup">
     <section class="panel">
       <h2>تهیه پشتیبان</h2>
@@ -2868,8 +3308,42 @@ async function renderBackup(host) {
       <button class="secondary-button" id="previewBackup">بررسی فایل</button>
       <div id="mergePreview" class="muted-note" style="margin-top:12px" role="status">ابتدا فایل را انتخاب کنید.</div>
       <button class="primary-button" id="applyBackup" disabled style="margin-top:12px">بازیابی اطلاعات</button>
+      <button type="button" class="text-action" data-backup-tab="cleanup" style="margin-top:14px">مدیریت اطلاعات آکادمی</button>
     </section>
-    </div><div class="backup-tab-panel" data-backup-panel="cleanup" hidden><section class="panel">
+    </div>
+    <div class="backup-tab-panel" data-backup-panel="online" hidden>
+      <section class="panel">
+        <h2>۱. دریافت فایل پشتیبان از Google Drive</h2>
+        <p>برای دریافت، کافی است لینک اشتراک‌گذاری Google Drive را وارد کنید یا دکمه دریافت را بزنید تا از آخرین فایل آپلودشده استفاده شود. پیش‌نمایش تغییرات قبل از اعمال نمایش داده می‌شود.</p>
+        <label class="field"><span>لینک فایل Google Drive (اختیاری)</span><input id="onlineBackupUrl" type="url" inputmode="url" dir="ltr" placeholder="https://drive.google.com/file/d/.../view" autocomplete="url"></label>
+        <button type="button" class="primary-button" id="downloadOnlineBackup" style="margin-top:12px">دریافت فایل از Google Drive</button>
+        <div id="onlineBackupStatus" class="muted-note" role="status" style="margin-top:12px">اگر لینک را خالی بگذارید، از آخرین فایل پشتیبان ذخیره‌شده استفاده می‌شود.</div>
+      </section>
+      <section class="panel">
+        <h2>۲. تهیه و ارسال فایل پشتیبان به Google Drive</h2>
+        <p>برنامه از اطلاعات فعلی یک فایل پشتیبان JSON تهیه می‌کند و آن را در Google Drive حساب شما ذخیره می‌کند.</p>
+        <div class="button-row" style="display:flex;gap:10px;flex-wrap:wrap">
+          <button type="button" class="primary-button" id="uploadToGoogleDrive">ارسال به Google Drive</button>
+        </div>
+        <div id="uploadDriveStatus" class="muted-note" role="status" style="margin-top:12px"></div>
+      </section>
+    </div>
+    <div class="backup-tab-panel" data-backup-panel="sync" hidden>
+      <section class="panel">
+        <h2>همگام‌سازی بین دستگاه‌ها</h2>
+        <p class="muted-note">همگام‌سازی آنلاین فقط با نشست معتبر مدیر مرکزی و شناسه امن همین دستگاه انجام می‌شود. سایر حساب‌ها به‌صورت محلی کار می‌کنند و تغییراتشان در صف دستگاه باقی می‌ماند.</p>
+        <label class="field"><span>نشانی اتصال Google Apps Script</span><input id="syncEndpoint" type="url" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off"></label>
+        <div class="muted-note" id="managerSyncAccessNote"></div>
+        <button type="button" class="secondary-button" id="syncLoginAgain" style="margin-top:8px">رفتن به صفحه ورود مدیر</button>
+        <div class="button-row" style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="secondary-button" id="saveSyncSettings">ذخیره نشانی سرویس</button><button type="button" class="primary-button" id="runSyncNow" disabled>همگام‌سازی دستی</button></div>
+        <div id="syncQueueSummary" class="muted-note" role="status" style="margin-top:12px">در حال خواندن وضعیت صف...</div>
+        <button type="button" class="secondary-button" id="loadSyncConflicts" style="margin-top:12px" disabled>بررسی و حل تعارض‌ها</button>
+        <div class="muted-note" style="margin-top:6px">اگر یک رکورد در دو دستگاه به شکل متفاوت ویرایش شده باشد، پیش از ادامه باید نسخه نهایی را انتخاب کنید. این انتخاب روی اطلاعات مشترک همه دستگاه‌ها اثر می‌گذارد.</div>
+        <div id="syncConflicts" style="margin-top:10px"></div>
+        <div id="syncStatus" class="form-error" role="status" style="margin-top:8px"></div>
+      </section>
+    </div>
+    <div class="backup-tab-panel" data-backup-panel="cleanup" hidden><section class="panel">
       <h2>حذف اطلاعات آکادمی</h2>
       <p class="muted-note">این عملیات هنرجویان، دوره‌ها، سالن‌ها، شیفت‌ها، حضور و غیاب، ثبت‌نام‌ها و اطلاعات مالی را پاک می‌کند. حساب‌های کاربری مدیر و تنظیمات ورود حفظ می‌شوند.</p>
       <button type="button" class="danger-button" id="clearAllAcademyData">پاک‌کردن تمام اطلاعات آکادمی</button>
@@ -2877,6 +3351,118 @@ async function renderBackup(host) {
     </section></div><div class="form-error" id="backupMessage" role="status"></div>`;
 
   host.querySelectorAll("[data-backup-tab]").forEach(tab=>tab.addEventListener("click",()=>{const key=tab.dataset.backupTab;host.querySelectorAll("[data-backup-tab]").forEach(x=>x.classList.toggle("active",x===tab));host.querySelectorAll("[data-backup-panel]").forEach(panel=>panel.hidden=panel.dataset.backupPanel!==key);}));
+  const syncStatus = host.querySelector("#syncStatus");
+  const syncSummary = host.querySelector("#syncQueueSummary");
+  const syncRunButton = host.querySelector("#runSyncNow");
+  const syncConflictButton = host.querySelector("#loadSyncConflicts");
+  const syncConflictsHost = host.querySelector("#syncConflicts");
+  const accessNote = host.querySelector("#managerSyncAccessNote");
+  accessNote.textContent = "صفحه آماده است؛ در حال بررسی دسترسی آنلاین...";
+  syncRunButton.disabled = true;
+  syncConflictButton.disabled = true;
+  const refreshSyncQueue = async () => {
+    const q = await AcademyDB.getSyncQueueSummary();
+    syncSummary.textContent = `در انتظار ارسال: ${toPersianDigits(q.pending||0)} · تعارض سرور: ${toPersianDigits(q.conflict||0)} · ارجاع ناقص و متوقف: ${toPersianDigits(q.blocked||0)} · تأییدشده: ${toPersianDigits(q.accepted||0)} · حل‌شده: ${toPersianDigits(q.resolved||0)} · جایگزین‌شده: ${toPersianDigits(q.superseded||0)}`;
+  };
+  // Load local settings first; remote manager checks happen only after the page is visible.
+  try {
+    const endpoint = await AcademyDB.getSyncEndpoint();
+    if (endpoint) host.querySelector("#syncEndpoint").value = endpoint;
+    await refreshSyncQueue();
+  } catch (error) { syncStatus.textContent = `خواندن تنظیمات محلی ناموفق بود: ${error.message}`; }
+  try {
+    managerSession = await AcademyDB.getManagerSession();
+    try { managerServerStatus = await AcademyDB.getManagerAuthStatus(); } catch (_) {}
+    hasManagerSession = !!(currentUser && currentUser.role === "admin" && managerSession && String(managerSession.managerId) === String(currentUser.uid));
+    canSyncAsManager = hasManagerSession && managerServerStatus.apiEnabled === true;
+  } catch (error) {
+    accessNote.textContent = `بررسی دسترسی آنلاین انجام نشد؛ امکانات آفلاین در دسترس‌اند. ${error?.message || error}`;
+  }
+  if (!host.isConnected) return;
+  accessNote.textContent = canSyncAsManager
+    ? (managerAuthStatusMessage || "نشست مدیر مرکزی معتبر است و API همگام‌سازی فعال است.")
+    : hasManagerSession
+      ? "نشست مدیر معتبر است؛ اما API همگام‌سازی سرور فعلاً خاموش است."
+      : (managerAuthStatusMessage || "این حساب نشست مدیر مرکزی ندارد؛ برای همگام‌سازی باید با حساب مدیر مرکزی وارد شوید.");
+  host.querySelector("#syncEndpoint").disabled = !hasManagerSession;
+  host.querySelector("#saveSyncSettings").disabled = !hasManagerSession;
+  host.querySelector("#syncLoginAgain").hidden = hasManagerSession;
+  const savedEndpoint = await AcademyDB.getSyncEndpoint().catch(() => "");
+  syncRunButton.disabled = !savedEndpoint || !canSyncAsManager;
+  syncConflictButton.disabled = !savedEndpoint || !canSyncAsManager;
+  host.querySelector("#saveSyncSettings").addEventListener("click", async () => {
+    const button = host.querySelector("#saveSyncSettings");
+    const endpoint = host.querySelector("#syncEndpoint").value.trim();
+    button.disabled = true; syncStatus.textContent = "در حال ذخیره نشانی سرویس...";
+    try {
+      await AcademyDB.setSyncEndpoint(endpoint);
+      syncRunButton.disabled = !canSyncAsManager;
+      syncConflictButton.disabled = !canSyncAsManager;
+      syncStatus.textContent = canSyncAsManager ? "نشانی سرویس ذخیره شد. همگام‌سازی مدیر قابل استفاده است." : hasManagerSession ? "نشانی ذخیره شد؛ API همگام‌سازی سرور هنوز خاموش است." : "نشانی ذخیره شد؛ برای همگام‌سازی باید با مدیر مرکزی وارد شوید.";
+    } catch (error) { syncStatus.textContent = `ذخیره نشانی انجام نشد: ${error.message}`; }
+    finally { button.disabled = false; }
+  });
+  const loadSyncConflicts = async () => {
+    syncConflictButton.disabled = true;
+    syncConflictsHost.textContent = "در حال دریافت جزئیات تعارض‌ها...";
+    try {
+      const rows = await AcademyDB.getSyncConflictEvents();
+      if (!rows.length) { syncConflictsHost.textContent = "تعارض بازی برای رسیدگی وجود ندارد."; return; }
+      const batch = rows.slice(0, 100);
+      const details = await AcademyDB.getSyncConflictDetails(batch.map(row => row.eventId));
+      if (!details.length) { syncConflictsHost.textContent = "جزئیاتی برای تعارض‌های این دستگاه از سرور دریافت نشد."; return; }
+      const cards = details.map(item => {
+        const localRow = batch.find(row => String(row.eventId) === String(item.conflictId));
+        const resolved = String(item.status) === "RESOLVED";
+        return `<section class="panel sync-conflict-card" style="margin-top:8px">
+          <strong>${escapeHtml(item.store)} · ${escapeHtml(item.uid)}</strong>
+          <div class="muted-note">نسخه مبنای این دستگاه: ${toPersianDigits(item.baseVersion||0)} · آخرین نسخه سرور: ${toPersianDigits(item.latestServerVersion||0)} · وضعیت: ${resolved?"حل‌شده در سرور":"باز"}</div>
+          ${localRow?`<div class="muted-note">تغییر محلی: ${localRow.operation==="delete"?"حذف":"ثبت یا ویرایش"}</div>`:""}
+          ${resolved?`<button type="button" class="secondary-button" data-resolve-conflict="${escapeHtml(item.conflictId)}" data-resolve-choice="server">اعمال نسخه نهایی سرور روی این دستگاه</button>`:`<div class="button-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button type="button" class="secondary-button" data-resolve-conflict="${escapeHtml(item.conflictId)}" data-resolve-choice="server" ${item.latestServerEvent?"":"disabled"}>پذیرش نسخه سرور</button><button type="button" class="primary-button" data-resolve-conflict="${escapeHtml(item.conflictId)}" data-resolve-choice="local">حفظ نسخه این دستگاه</button></div>${item.latestServerEvent?"":"<div class=\"muted-note\">نسخه نهایی قابل بازیابی از سرور نیست؛ گزینه پذیرش نسخه سرور غیرفعال است.</div>"}`}
+        </section>`;
+      }).join("");
+      syncConflictsHost.innerHTML = cards + (rows.length>100?`<div class="muted-note">در این نوبت ۱۰۰ تعارض از ${toPersianDigits(rows.length)} مورد نمایش داده شد. پس از رسیدگی، دوباره فهرست را بارگذاری کنید.</div>`:"");
+      syncConflictsHost.querySelectorAll("[data-resolve-conflict]").forEach(button => button.addEventListener("click", async () => {
+        const conflictId = button.dataset.resolveConflict, choice = button.dataset.resolveChoice;
+        if (choice === "local" && !confirm("نسخه این دستگاه جایگزین نسخه فعلی سرور می‌شود و سپس به همه دستگاه‌ها می‌رسد. ادامه می‌دهید؟")) return;
+        if (choice === "server" && !confirm("اطلاعات این دستگاه با آخرین نسخه سرور جایگزین می‌شود. تغییرات محلی این رکورد کنار گذاشته می‌شوند. ادامه می‌دهید؟")) return;
+        button.disabled = true; syncStatus.textContent = "در حال ثبت نتیجه حل تعارض...";
+        try {
+          await AcademyDB.resolveSyncConflict(conflictId, choice);
+          await logAction("حل تعارض همگام‌سازی", `${conflictId} · ${choice === "server" ? "پذیرش نسخه سرور" : "حفظ نسخه این دستگاه"}`);
+          await refreshSyncQueue();
+          syncStatus.textContent = "تعارض با موفقیت حل شد.";
+          await loadSyncConflicts();
+        } catch (error) {
+          syncStatus.textContent = `حل تعارض انجام نشد: ${error.message}`;
+          button.disabled = false;
+        }
+      }));
+    } catch (error) { syncConflictsHost.textContent = `دریافت تعارض‌ها انجام نشد: ${error.message}`; }
+    finally { syncConflictButton.disabled = false; }
+  };
+  syncConflictButton.addEventListener("click", loadSyncConflicts);
+  syncRunButton.addEventListener("click", async () => {
+    if (automaticSyncBusy) { syncStatus.textContent = "همگام‌سازی در حال انجام است؛ کمی صبر کنید."; return; }
+    const queueBeforeSync = await AcademyDB.getSyncQueueSummary();
+    const pendingBeforeSync = Number(queueBeforeSync.pending || 0);
+    const confirmText = `تأیید همگام‌سازی دستی\n\nتغییرات در انتظار ارسال از این دستگاه: ${pendingBeforeSync}\nهمچنین اطلاعات جدید دستگاه‌های دیگر دریافت می‌شود.\n\nاین عملیات ممکن است اطلاعات مشترک را تغییر دهد. آیا ادامه می‌دهید؟`;
+    if (!confirm(confirmText)) return;
+    if (automaticSyncBusy) { syncStatus.textContent = "همگام‌سازی در حال انجام است؛ کمی صبر کنید."; return; }
+    automaticSyncBusy = true;
+    syncRunButton.disabled = true; syncStatus.textContent = "در حال ارسال و دریافت تغییرات...";
+    try {
+      const result = await AcademyDB.syncNow();
+      await refreshSyncQueue();
+      syncStatus.textContent = `همگام‌سازی انجام شد. ارسال‌شده: ${toPersianDigits(result.pushed)} · دریافت‌شده: ${toPersianDigits(result.pulled)} · تعارض: ${toPersianDigits(result.conflicted)}`;
+    } catch (error) {
+      await refreshSyncQueue();
+      syncStatus.textContent = `همگام‌سازی انجام نشد: ${error.message}`;
+    } finally {
+      automaticSyncBusy = false;
+      syncRunButton.disabled = false;
+    }
+  });
   host.querySelector("#clearAllAcademyData")?.addEventListener("click",async()=>{
     if(!confirm("هشدار: تمام اطلاعات آکادمی شامل هنرجویان، دوره‌ها، سالن‌ها، شیفت‌ها، حضور و غیاب و امور مالی حذف می‌شود. حساب مدیر حفظ می‌شود. ابتدا پشتیبان داخلی تهیه خواهد شد. آیا مطمئن هستید؟"))return;
     if(prompt('برای تأیید نهایی، عبارت «پاک‌کردن همه اطلاعات» را دقیقاً وارد کنید:')!=="پاک‌کردن همه اطلاعات")return;
@@ -2890,22 +3476,36 @@ async function renderBackup(host) {
   const message = host.querySelector("#backupMessage");
   const preview = host.querySelector("#mergePreview");
   const applyButton = host.querySelector("#applyBackup");
+
+  // ===== ۱. تهیه پشتیبان آفلاین (دانلود محلی JSON) =====
   host.querySelector("#downloadBackup").addEventListener("click", async () => {
     const button = host.querySelector("#downloadBackup");
-    button.disabled = true; button.textContent = "در حال آماده‌سازی..."; message.textContent = "";
+    button.disabled = true;
+    button.textContent = "در حال آماده‌سازی...";
+    message.textContent = "";
     try {
       const data = await AcademyDB.exportAll();
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
-      a.href = url; a.download = `Karamatloo_Backup_${new Date().toISOString().slice(0,10)}.json`;
-      document.body.appendChild(a); a.click(); a.remove();
+      a.href = url;
+      a.download = `Karamatloo_Backup_${new Date().toISOString().slice(0,10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 3000);
       await logAction("دریافت فایل پشتیبان", data.createdAt);
-      message.style.color = "#16834c"; message.textContent = "فایل پشتیبان آماده شد. پوشه دریافت‌ها را بررسی کنید.";
-    } catch (error) { message.textContent = `تهیه فایل پشتیبان ناموفق بود: ${error.message}`; }
-    finally { button.disabled = false; button.textContent = "دریافت فایل پشتیبان"; }
+      message.style.color = "#16834c";
+      message.textContent = "فایل پشتیبان آماده شد. پوشه دریافت‌ها را بررسی کنید.";
+    } catch (error) {
+      message.style.color = "#b42318";
+      message.textContent = `تهیه فایل پشتیبان ناموفق بود: ${error.message}`;
+    } finally {
+      button.disabled = false;
+      button.textContent = "دریافت فایل پشتیبان";
+    }
   });
+
   host.querySelector("#previewBackup").addEventListener("click", async () => {
     const file = host.querySelector("#backupFile").files[0];
     message.textContent = ""; applyButton.disabled = true; pendingBackup = null; pendingFile = null; pendingStats = null;
@@ -2946,6 +3546,143 @@ async function renderBackup(host) {
       applyButton.disabled = false;
     }
   });
+
+  // ===== ۲. ارسال به Google Drive (تب آنلاین) =====
+  host.querySelector("#uploadToGoogleDrive")?.addEventListener("click", async () => {
+    const button = host.querySelector("#uploadToGoogleDrive");
+    const status = host.querySelector("#uploadDriveStatus");
+    button.disabled = true;
+    button.textContent = "در حال آماده‌سازی...";
+    status.textContent = "";
+    status.style.color = "";
+    try {
+      const data = await AcademyDB.exportAll();
+      const fileName = `Karamatloo_Backup_${new Date().toISOString().slice(0,10)}.json`;
+      button.textContent = "در حال آپلود به Google Drive...";
+      const result = await uploadBackupToGoogleDrive(data, fileName);
+      localStorage.setItem("lastBackupFileId", result.id);
+      localStorage.setItem("lastBackupFileName", fileName);
+      localStorage.setItem("lastBackupUploadedAt", new Date().toISOString());
+      await logAction("آپلود پشتیبان به Google Drive", `${fileName} · ${result.id}`);
+      status.style.color = "#16834c";
+      status.textContent = `پشتیبان با موفقیت به Google Drive آپلود شد. (${fileName})`;
+    } catch (error) {
+      status.style.color = "#b42318";
+      status.textContent = `آپلود به Google Drive ناموفق بود: ${error.message}`;
+    } finally {
+      button.disabled = false;
+      button.textContent = "ارسال به Google Drive";
+    }
+  });
+
+    // ===== ۳. دریافت از Google Drive (تب آنلاین) =====
+  const onlineDownloadButton = host.querySelector("#downloadOnlineBackup");
+  const onlineUrlInput = host.querySelector("#onlineBackupUrl");
+  const onlineStatus = host.querySelector("#onlineBackupStatus");
+
+  onlineDownloadButton?.addEventListener("click", async () => {
+    onlineStatus.textContent = "";
+    onlineStatus.style.color = "";
+
+    onlineDownloadButton.disabled = true;
+    onlineDownloadButton.textContent = "در حال جستجو...";
+    onlineStatus.textContent = "در حال جستجوی جدیدترین فایل پشتیبان در Google Drive...";
+
+    try {
+      let fileId = null;
+      let fileLabel = "";
+
+      // ۱. اولویت اول: جستجو خودکار در پوشه بکاپ
+      try {
+        const latest = await findLatestBackupInDrive();
+        if (latest && latest.id) {
+          fileId = latest.id;
+          fileLabel = latest.name || "فایل پشتیبان";
+        }
+      } catch (searchError) {
+        console.warn("Drive search failed, falling back:", searchError);
+      }
+
+      // ۲. اولویت دوم: لینک دستی وارد شده توسط کاربر
+      if (!fileId) {
+        const rawUrl = String(onlineUrlInput?.value || "").trim();
+        if (rawUrl) {
+          const m = rawUrl.match(/\/file\/d\/([^/]+)/) || rawUrl.match(/[?&]id=([^&]+)/);
+          if (m) {
+            fileId = decodeURIComponent(m[1]);
+            fileLabel = "فایل وارد شده با لینک";
+          }
+        }
+      }
+
+      // ۳. اولویت سوم: شناسه ذخیره‌شده در localStorage
+      if (!fileId) {
+        const savedFileId = localStorage.getItem("lastBackupFileId");
+        if (savedFileId) {
+          fileId = savedFileId;
+          fileLabel = "آخرین فایل ذخیره‌شده روی این دستگاه";
+        }
+      }
+
+      if (!fileId) {
+        onlineStatus.textContent = "هیچ فایل پشتیبانی در پوشه Google Drive پیدا نشد. ابتدا در دستگاه دیگری پشتیبان تهیه کنید یا لینک فایل را وارد کنید.";
+        onlineDownloadButton.disabled = false;
+        onlineDownloadButton.textContent = "دریافت فایل از Google Drive";
+        return;
+      }
+
+      onlineDownloadButton.textContent = "در حال دریافت...";
+      onlineStatus.textContent = `در حال دریافت «${fileLabel}» از Google Drive...`;
+
+      const jsonData = await downloadBackupFromGoogleDrive(fileId);
+
+      if (jsonData.format !== "karamatloo-academy-backup") {
+        throw new Error("این فایل متعلق به برنامه آکادمی کرامتلو نیست.");
+      }
+
+      const blob = new Blob([JSON.stringify(jsonData)], { type: "application/json" });
+      const fileName = `Drive_Backup_${new Date().toISOString().slice(0,10)}.json`;
+      const file = new File([blob], fileName, { type: "application/json" });
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      const localFileInput = host.querySelector("#backupFile");
+      localFileInput.files = dt.files;
+
+      host.querySelector('[data-backup-tab="backup"]')?.click();
+      host.querySelector("#previewBackup")?.click();
+
+      onlineStatus.style.color = "#16834c";
+      onlineStatus.textContent = `فایل «${fileLabel}» از Google Drive دریافت شد. پیش‌نمایش را در تب آفلاین ببینید.`;
+    } catch (error) {
+      onlineStatus.style.color = "#b42318";
+      onlineStatus.textContent = `دریافت از Google Drive ناموفق بود: ${error.message}`;
+    } finally {
+      onlineDownloadButton.disabled = false;
+      onlineDownloadButton.textContent = "دریافت فایل از Google Drive";
+    }
+  });
+}
+
+
+
+async function ensureGoogleIdentityScript() {
+  if (globalThis.google?.accounts?.id) return;
+  await new Promise((resolve, reject) => {
+    const existing = document.querySelector('script[data-google-identity="true"]');
+    if (existing) {
+      existing.addEventListener("load", resolve, { once: true });
+      existing.addEventListener("error", () => reject(new Error("بارگذاری ورود گوگل ناموفق بود.")), { once: true });
+      if (globalThis.google?.accounts?.id) resolve();
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = "https://accounts.google.com/gsi/client";
+    script.async = true; script.defer = true; script.dataset.googleIdentity = "true";
+    script.onload = resolve;
+    script.onerror = () => reject(new Error("بارگذاری ورود گوگل ناموفق بود؛ اتصال اینترنت را بررسی کنید."));
+    document.head.appendChild(script);
+  });
+  if (!globalThis.google?.accounts?.id) throw new Error("سرویس ورود گوگل آماده نشد.");
 }
 
 async function renderUsers(host) {
@@ -2960,7 +3697,79 @@ async function renderUsers(host) {
       <div class="form-error" id="userFormError"></div><button class="primary-button" type="submit">ساخت حساب کاربری</button>
     </form><p class="muted-note">توجه: در این مرحله حساب «همکار» فقط به بخش مدیریت حساب‌ها دسترسی ندارد؛ سایر بخش‌های عملیاتی مانند حضور و غیاب و امور مالی در دسترس اوست. محدودکردن دقیق‌تر دسترسی‌ها باید جداگانه تنظیم شود.</p></section>
     <section class="panel"><h2>حساب‌های موجود</h2><div class="record-list">${users.map(u=>`<div class="record-row"><div><strong>${escapeHtml(u.displayName||u.username)}</strong><small>${escapeHtml(u.username)} · ${u.role==="admin"?"مدیر":"همکار"} · ${u.active===false?"غیرفعال":"فعال"}</small></div>${u.id===currentUser.id?`<span class="muted-note">حساب فعلی</span>`:`<button class="secondary-button" data-toggle-user="${u.id}">${u.active===false?"فعال‌سازی":"غیرفعال‌سازی"}</button>`}</div>`).join("")}</div><p class="muted-note">برای جلوگیری از قفل‌شدن برنامه، حساب مدیر فعلی را نمی‌توان از همین صفحه غیرفعال کرد. حساب‌های فعلی هنگام ادغام فایل پشتیبان حفظ می‌شوند.</p></section>`;
+  let centralManagerStatus = { configured: null };
+  try { centralManagerStatus = await AcademyDB.getManagerAuthStatus(); }
+  catch (error) { centralManagerStatus = { configured: null, error: String(error?.message || error) }; }
+  const managerOptions = users.filter(u => u.active !== false).map(u => `<option value="${Number(u.id)}">${escapeHtml(u.displayName || u.username)} · ${escapeHtml(u.username)}</option>`).join("");
+  host.insertAdjacentHTML("beforeend", `<section class="panel" id="centralManagerPanel">
+    <h2>مدیر مرکزی و همگام‌سازی</h2>
+    <p class="muted-note">تعیین یا تغییر مدیر مرکزی فقط پس از تأیید سمت سرور حساب مالک گوگل انجام می‌شود. رمز عبور جداگانه‌ای درخواست نمی‌شود؛ اطلاعات هش‌شده همان حساب محلی استفاده خواهد شد.</p>
+    <p class="muted-note" id="centralManagerState">${centralManagerStatus.configured === true ? `مدیر مرکزی در سرور ثبت شده است${centralManagerStatus.username ? `: ${escapeHtml(centralManagerStatus.username)}` : ""}.` : centralManagerStatus.configured === false ? "هنوز مدیر مرکزی ثبت نشده است." : "وضعیت مدیر مرکزی از سرور قابل دریافت نیست؛ پس از آماده‌شدن API دوباره بررسی کنید."}</p>
+    <label class="field"><span>حسابی که مدیر مرکزی می‌شود</span><select id="centralManagerSelect">${managerOptions}</select></label>
+    <button type="button" class="secondary-button" id="beginOwnerManagerAuth" ${users.filter(u=>u.active!==false).length ? "" : "disabled"}>تأیید مالک گوگل و ثبت / تغییر مدیر</button>
+    <div id="ownerGoogleAuthArea" hidden style="margin-top:12px"><p class="muted-note">با حساب مالک سیستم وارد شوید: hamidrezasasani@gmail.com</p><div id="ownerGoogleButton"></div><p class="form-error" id="ownerGoogleStatus" role="status"></p></div>
+  </section>`);
   host.querySelector("#usersBack").onclick=()=>{if(currentPage==="settings"){settingsTab="students";renderApp();}else{currentPage="home";renderApp();}};
+  host.querySelector("#beginOwnerManagerAuth").addEventListener("click", async () => {
+    const selectedId = Number(host.querySelector("#centralManagerSelect").value);
+    let selected = users.find(u => Number(u.id) === selectedId && u.active !== false);
+    const area = host.querySelector("#ownerGoogleAuthArea");
+    const statusNode = host.querySelector("#ownerGoogleStatus");
+    const googleButton = host.querySelector("#ownerGoogleButton");
+    if (!selected) { statusNode.textContent = "یک حساب فعال انتخاب کنید."; area.hidden = false; return; }
+    if (!selected.uid) {
+      selected = { ...selected, uid: (globalThis.crypto && crypto.randomUUID) ? crypto.randomUUID() : "u-" + Date.now().toString(36) + Math.random().toString(36).slice(2) };
+      await AcademyDB.put("users", selected);
+    }
+    if (!selected.salt || !selected.hash) { statusNode.textContent = "اطلاعات هش‌شده این حساب کامل نیست؛ حساب را حذف نکنید."; area.hidden = false; return; }
+    area.hidden = false; statusNode.textContent = "در حال آماده‌سازی ورود امن گوگل..."; googleButton.innerHTML = "";
+    try {
+      const currentStatus = await AcademyDB.getManagerAuthStatus();
+      const ownerAction = currentStatus.configured ? "ownerChange" : "ownerBootstrap";
+      const ownerChallenge = await AcademyDB.createOwnerChallenge(ownerAction);
+      await ensureGoogleIdentityScript();
+      google.accounts.id.initialize({
+        client_id: GOOGLE_OAUTH_CLIENT_ID,
+        nonce: ownerChallenge.nonce,
+        auto_select: false,
+        callback: async response => {
+          try {
+            if (!response?.credential) throw new Error("توکن ورود گوگل دریافت نشد.");
+            statusNode.textContent = "در حال تأیید مالک در سرور...";
+            const result = await AcademyDB.ownerSetManager(ownerAction, response.credential, selected, ownerChallenge.challengeId);
+            selected = { ...selected, role: "admin", active: true };
+            await AcademyDB.put("users", selected);
+            await AcademyDB.clearManagerSession();
+            if (Number(currentUser?.id) === Number(selected.id)) {
+              currentUser = selected;
+              try {
+                const managerSession = await AcademyDB.managerLogin(selected);
+                managerAuthRetryAt = 0;
+                managerAuthStatusMessage = managerSession.syncApiEnabled
+                  ? "حساب مدیر مرکزی با تأیید مالک ثبت شد؛ نشست امن و API همگام‌سازی فعال است."
+                  : "حساب مدیر مرکزی با تأیید مالک ثبت شد؛ نشست امن برقرار است اما API همگام‌سازی فعلاً خاموش است.";
+                statusNode.textContent = `مدیر مرکزی ${selected.username} ثبت شد؛ ${Number(result.sessionsRevoked || 0)} نشست قبلی لغو شد.`;
+                renderApp();
+                startAutomaticSync();
+              } catch (loginError) {
+                managerAuthStatusMessage = "مدیر مرکزی ثبت شد؛ برای ایجاد نشست جدید دوباره با حساب مدیر وارد شوید.";
+                statusNode.textContent = managerAuthStatusMessage;
+              }
+            } else {
+              statusNode.textContent = `مدیر مرکزی ${selected.username} ثبت شد؛ نشست‌های قبلی لغو شدند. اکنون باید با حساب مدیر جدید وارد شوید.`;
+              currentUser = null;
+              managerAuthRetryAt = 0;
+              setTimeout(() => renderLogin("مدیر مرکزی تغییر کرد؛ با حساب مدیر جدید وارد شوید."), 900);
+            }
+          } catch (error) {
+            statusNode.textContent = `ثبت مدیر انجام نشد: ${error?.message || error}`;
+          }
+        }
+      });
+      google.accounts.id.renderButton(googleButton, { theme: "outline", size: "large", text: "continue_with", shape: "rectangular", locale: "fa" });
+      statusNode.textContent = "دکمه ورود گوگل آماده است؛ فقط با حساب مالک سیستم ادامه دهید.";
+    } catch (error) { statusNode.textContent = error.message || String(error); }
+  });
   host.querySelector("#newUserForm").addEventListener("submit", async event=>{
     event.preventDefault(); const form=event.currentTarget, data=new FormData(form); const username=String(data.get("username")||"").trim().toLowerCase(); const error=host.querySelector("#userFormError");
     if(!/^[a-z0-9._-]{3,30}$/.test(username)){error.textContent="نام کاربری باید ۳ تا ۳۰ نویسه و فقط شامل حروف انگلیسی، عدد، نقطه، خط تیره یا زیرخط باشد.";return;}
@@ -3199,38 +4008,25 @@ async function renderCourses(host) {
 }
 
 async function registerServiceWorker() {
-  if (!("serviceWorker" in navigator) || !window.isSecureContext) return;
+  if (!("serviceWorker" in navigator) || !window.isSecureContext) return false;
   try {
-    let reloadingForUpdate = false;
-    navigator.serviceWorker.addEventListener("controllerchange", () => {
-      if (reloadingForUpdate) return;
-      reloadingForUpdate = true;
-      window.location.reload();
-    });
-
     const registration = await navigator.serviceWorker.register("./service-worker.js", { updateViaCache: "none" });
-
-    const askToApplyUpdate = () => {
-      if (!registration.waiting || !navigator.serviceWorker.controller) return;
-      const accepted = window.confirm("نسخه جدید آکادمی آماده است. اطلاعات هنرجویان و سوابق در پایگاه داده جداگانه نگهداری می‌شوند و این به‌روزرسانی فقط فایل‌های برنامه را جایگزین می‌کند. اکنون برنامه به‌روز شود؟");
-      if (accepted) registration.waiting.postMessage({ type: "SKIP_WAITING" });
-    };
-
-    if (registration.waiting) askToApplyUpdate();
-    registration.addEventListener("updatefound", () => {
-      const installing = registration.installing;
-      if (!installing) return;
-      installing.addEventListener("statechange", () => {
-        if (installing.state === "installed" && navigator.serviceWorker.controller) askToApplyUpdate();
+    // If a new worker is being installed, wait for its lifecycle to finish.
+    const installing = registration.installing;
+    if (installing) {
+      await new Promise(resolve => {
+        if (installing.state === "activated" || installing.state === "redundant") return resolve();
+        installing.addEventListener("statechange", () => {
+          if (installing.state === "activated" || installing.state === "redundant") resolve();
+        });
       });
-    });
-
-    // Ask the browser to check for a newer service-worker script when online.
-    if (navigator.onLine && typeof registration.update === "function") {
-      try { await registration.update(); } catch (updateError) { console.warn("PWA update check unavailable", updateError); }
     }
-  } catch(e) {
+    // `ready` confirms that an active worker controls this origin's scope.
+    await navigator.serviceWorker.ready;
+    return true;
+  } catch (e) {
     console.warn("Service worker registration failed", e);
+    return false;
   }
 }
 
