@@ -1,5 +1,5 @@
 // UI update: sync-status dashboard and non-blocking support screen.
-const CACHE_NAME = "karamatloo-academy-v3.0.0";
+const CACHE_NAME = "karamatloo-academy-v3.0.10";
 const APP_FILES = [
   "./", "./index.html", "./style.css", "./database.js", "./app.js",
   "./manifest.json", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/academy-logo.png"

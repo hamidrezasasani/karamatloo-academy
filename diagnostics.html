@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#123d7a"><title>عیب‌یابی آفلاین آکادمی</title>
+<style>
+body{font-family:Tahoma,Arial,sans-serif;background:#f3f6fb;color:#17243a;margin:0;padding:18px;line-height:1.8}main{max-width:760px;margin:auto}h1{font-size:21px}.card{background:white;border:1px solid #dce4ef;border-radius:12px;padding:14px;margin:12px 0;overflow-wrap:anywhere}.muted{color:#5b687a;font-size:13px}.ok{color:#087443}.bad{color:#b42318}.warn{color:#8a5700}button{padding:10px 14px;border:0;border-radius:8px;background:#123d7a;color:white;font-size:15px}pre{white-space:pre-wrap;direction:ltr;text-align:left;font:12px monospace;background:#f6f8fb;padding:10px;border-radius:8px}
+</style></head><body><main>
+<h1>گزارش عیب‌یابی آفلاین آکادمی</h1>
+<p class="muted">این صفحه فقط وضعیت مرورگر و فایل‌های کش را می‌خواند؛ هیچ اطلاعات هنرجو، پرداخت، حضور و غیاب یا پایگاه داده‌ای را تغییر یا حذف نمی‌کند.</p>
+<div class="card"><b>نشانی فعلی:</b><div id="origin"></div><b>مبدأ امن:</b><div id="secure"></div><b>کنترل صفحه توسط Service Worker:</b><div id="controller"></div></div>
+<div class="card"><b>ثبت‌های Service Worker برای همین مبدأ</b><div id="regs">در حال بررسی…</div></div>
+<div class="card"><b>کش‌های موجود و فایل‌های ذخیره‌شده</b><div id="caches">در حال بررسی…</div></div>
+<div class="card"><b>دسترسی به فایل Service Worker</b><div id="swfile">در حال بررسی…</div></div>
+<div class="card"><b>گزارش فنی کامل</b><pre id="log">در حال جمع‌آوری…</pre></div>
+<button onclick="location.reload()">بررسی دوباره</button>
+<script>
+(async()=>{
+const $=id=>document.getElementById(id);const lines=[];const show=(id,msg,cls='')=>{$(id).innerHTML=msg; if(cls)$(id).className=cls};
+$('origin').textContent=location.origin+location.pathname;
+$('secure').textContent=String(window.isSecureContext);
+$('controller').textContent=navigator.serviceWorker?.controller?'بله؛ این صفحه تحت کنترل یک Service Worker است.':'خیر؛ این صفحه اکنون تحت کنترل Service Worker نیست.';
+lines.push('URL: '+location.href,'Secure context: '+window.isSecureContext,'Controller: '+(navigator.serviceWorker?.controller?.scriptURL||'NONE'));
+if(!('serviceWorker'in navigator)){show('regs','مرورگر Service Worker را پشتیبانی نمی‌کند.','bad');lines.push('Service Worker API: unavailable');}
+else{try{const regs=await navigator.serviceWorker.getRegistrations();lines.push('Registrations: '+regs.length);show('regs',regs.length?regs.map((r,i)=>`<div><b>ثبت ${i+1}</b><br>Scope: ${r.scope}<br>Active: ${r.active?.scriptURL||'ندارد'}<br>Waiting: ${r.waiting?.scriptURL||'ندارد'}<br>Installing: ${r.installing?.scriptURL||'ندارد'}</div>`).join('<hr>'):'هیچ ثبت Service Worker برای این مبدأ پیدا نشد.',regs.length?'ok':'bad');}catch(e){show('regs','خطا: '+e,'bad');lines.push('getRegistrations ERROR: '+e);}}
+if('caches'in window){try{const keys=await caches.keys();lines.push('Cache keys: '+JSON.stringify(keys));if(!keys.length)show('caches','هیچ Cacheای برای این مبدأ پیدا نشد.','bad');else{let out='';for(const key of keys){const c=await caches.open(key);const reqs=await c.keys();out+=`<div><b>${key}</b><br>${reqs.length} مورد<br><pre>${reqs.map(x=>x.url).join('\n')}</pre></div><hr>`;lines.push(key+': '+reqs.map(x=>new URL(x.url).pathname).join(', '));}show('caches',out,'ok');}}catch(e){show('caches','خطا: '+e,'bad');lines.push('Cache ERROR: '+e);}}else{show('caches','Cache API در دسترس نیست.','bad');}
+try{const u=new URL('service-worker.js',location.href);const r=await fetch(u,{cache:'no-store'});const t=await r.text();show('swfile',`HTTP ${r.status} — ${r.ok?'فایل دریافت شد':'دریافت ناموفق'}<br>نوع محتوا: ${r.headers.get('content-type')||'نامشخص'}<br>حجم پاسخ: ${t.length} نویسه`,r.ok?'ok':'bad');lines.push('SW file: '+r.status+' '+u.href,'SW response chars: '+t.length,'SW response preview: '+t.slice(0,160));}catch(e){show('swfile','خطا در دریافت: '+e,'bad');lines.push('SW fetch ERROR: '+e);}
+$('log').textContent=lines.join('\n\n');
+})();
+</script></main></body></html>

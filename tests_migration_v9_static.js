@@ -1,0 +1,20 @@
+const fs = require('fs');
+const path = require('path');
+const src = fs.readFileSync(path.join(__dirname, 'database.js'), 'utf8');
+function ok(condition, message) { if (!condition) throw new Error('FAIL: ' + message); console.log('PASS: ' + message); }
+ok(/const DB_VERSION = 9/.test(src), 'database schema advances to version 9');
+ok(/createObjectStore\("syncOutbox", \{ keyPath: "id", autoIncrement: true \}\)/.test(src), 'canonical outbox uses numeric generated primary key');
+ok(/createIndex\("eventId", "eventId", \{ unique: true \}\)/.test(src), 'canonical event IDs are unique');
+ok(/createObjectStore\("syncMeta", \{ keyPath: "key" \}\)/.test(src), 'canonical sync metadata store exists');
+ok(/contains\("_syncOutbox"\)[\s\S]*?openCursor\(\)/.test(src), 'legacy V8 outbox is copied by cursor');
+ok(/contains\("_syncState"\)[\s\S]*?openCursor\(\)/.test(src), 'legacy V8 state is copied by cursor');
+ok(/const migrated = \{ eventId, store: row\.store, uid, operation: row\.operation/.test(src) && /target\.add\(migrated\)/.test(src), 'outbox migration preserves event identity and payload envelope');
+ok(/oldStatus === "retry" \? "pending"/.test(src), 'legacy retry events remain eligible for delivery after migration');
+ok(/migration_missing_relation_uid/.test(src) && /refs\.shiftIds = \[\]/.test(src), 'legacy foreign keys are rebuilt as UID references or quarantined');
+ok(/JSON\.stringify\(existing\.payload\) !== JSON\.stringify\(originalPayload\)/.test(src) && /JSON\.stringify\(existing\.payload\) !== JSON\.stringify\(payload\)/.test(src), 'duplicate event IDs require matching payload');
+ok(/JSON\.stringify\(lookup\.result\.value\) !== JSON\.stringify\(row\.value\)/.test(src), 'conflicting state values abort migration');
+ok(/!\["backups", "syncOutbox", "syncMeta", "_syncOutbox", "_syncState"\]\.includes\(name\)/.test(src), 'sync journals are excluded from business UID rewrite');
+ok(/_syncServerVersion/.test(src) && /value\._syncVersion = legacyVersion/.test(src), 'V8 server versions migrate to the canonical record version field');
+ok(/device_local_setting_not_syncable/.test(src) && /row\.store === \"settings\"/.test(src), 'legacy device-only settings events are quarantined');
+ok(!/deleteObjectStore\("_syncOutbox"\)|deleteObjectStore\("_syncState"\)/.test(src), 'legacy source stores are retained');
+console.log('ALL V9 MIGRATION STATIC CHECKS PASSED');

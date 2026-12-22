@@ -1,0 +1,23 @@
+const fs = require('fs');
+const app = fs.readFileSync('app.js', 'utf8');
+function ok(condition, message) { if (!condition) throw new Error(`FAIL: ${message}`); console.log(`PASS: ${message}`); }
+ok(/function enrollmentActiveOnDate\(enrollment, dateKey, course = null\)/.test(app) && /if\(end && date>end\) return false/.test(app), 'enrollment validity is bounded by its effective start and end dates');
+ok(/name="effectiveDate"/.test(app) && /elements\.effectiveDate\.value=jalaliKey\(\)/.test(app), 'editing an enrollment exposes a Jalali effective date defaulting to today');
+ok(/const structureChanged=Number\(old\.courseId\)!==Number\(courseId\)/.test(app), 'course and shift changes are detected as a historical transition');
+ok(/const newId=await AcademyDB\.add\("enrollments",successor\)/.test(app) && /successorEnrollmentId:Number\(newId\)/.test(app), 'a successor enrollment is created while the prior row is closed and linked');
+ok(/endDate:priorEndDate/.test(app) && /function jalaliPreviousDay\(dateKey\)/.test(app), 'the previous enrollment ends the day before the effective date');
+ok(/successor\.billingStartDate=`\$\{shiftJalaliMonth\(jalaliDateMonth\(effectiveDate\),1\)\}\/01`/.test(app), 'single same-course shift transfers defer monthly billing to the next month');
+ok(/function courseAllowsEnrollmentOnDate\(course, dateKey\)/.test(app) && /courseEnd && transferEffectiveDate>courseEnd/.test(app), 'course start and end dates bound new and transferred enrollments');
+ok(/const rowsToClose=Number\(old\.courseId\)!==Number\(courseId\)/.test(app) && /بسته\u200cشدن با تغییر دوره/.test(app), 'single transfer closes other still-open courses while preserving their records');
+ok(/const sourceRows=activeEnrollmentsFor\(studentId\)/.test(app) && /انتقال گروهی ثبت\u200cنام/.test(app), 'bulk transfer creates a successor enrollment and closes all prior active enrollments');
+ok(/previousEnrollmentIds:sourceRows\.map\(en=>Number\(en\.id\)\)/.test(app) && /if\(sameCourseOnly && newRecord\.feePeriod!=="session"\) newRecord\.billingStartDate=`\$\{shiftJalaliMonth\(jalaliDateMonth\(effectiveDate\),1\)\}\/01`/.test(app) && /firstMonthFee:sameCourseOnly\?\(preserveFee\?Number\(feeSource\.monthlyFee\?\?feeSource\.firstMonthFee\?\?0\)/.test(app), 'bulk transfers retain source links, use regular monthly fee, and avoid duplicate same-month tuition');
+ok(/id=\"bulkCourseShiftPanel\" hidden/.test(app) && /id=\"bulkFeePanel\" hidden/.test(app) && /bulkCourseShiftPanel\"\)\.hidden = selected.length===0/.test(app), 'bulk transfer controls appear only after students are selected');
+ok(/function courseLifecycleLabel\(course, dateKey = jalaliKey\(\)\)/.test(app) && /پایان\u200cیافته طبق تاریخ/.test(app), 'course lifecycle labels respect configured start and end dates');
+ok(/const courseEndMonth=jalaliDateMonth\(courses\.find\(c=>Number\(c\.id\)===Number\(en\.courseId\)\)\?\.endDate\)/.test(app) && /courseEndMonth && \(!endMonth \|\| courseEndMonth<endMonth\)/.test(app), 'monthly invoices stop at the course end month');
+ok(/const activeEnrollments=enrollments;/.test(app), 'home attendance retains ended rows for date-based historical eligibility');
+ok(/enrollmentActiveOnDate\(x,rec\.date\)/.test(app), 'session billing resolves the enrollment valid on the attendance date');
+ok(/studentShiftState\(st\.id\)\.complete/.test(app), 'bulk eligible-student selection excludes students already fully registered');
+ok(/bulkSelectEligible\"\)\.disabled = !courseSelect\.value \|\| selectedShiftIds\.length===0/.test(app), 'bulk eligible-student selection waits for a target course and shifts');
+ok(/courseStart && courseStart>today \? courseStart : today/.test(app), 'bulk transfer defaults to today unless the target course starts later');
+ok(/c\.status === "active" && \(!parseJalaliKey\(c\.endDate\) \|\| parseJalaliKey\(c\.endDate\)>=todayForCourses\)/.test(app), 'new registrations cannot target paused or date-expired courses');
+console.log('ALL ENROLLMENT TRANSFER STATIC CHECKS PASSED');

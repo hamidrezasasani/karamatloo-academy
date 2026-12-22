@@ -1,0 +1,34 @@
+const fs = require('fs');
+const path = require('path');
+const root = __dirname;
+const db = fs.readFileSync(path.join(root, 'database.js'), 'utf8');
+const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
+const sw = fs.readFileSync(path.join(root, 'service-worker.js'), 'utf8');
+function ok(condition, message) { if (!condition) throw new Error('FAIL: ' + message); console.log('PASS: ' + message); }
+ok(/const DB_VERSION = 9/.test(db), 'client uses additive IndexedDB v9 schema');
+ok(/async function syncNow\(\)/.test(db) && /syncV2\.push/.test(db) && /syncV2\.pull/.test(db), 'client has push/pull sync workflow');
+ok(/managerAuth\.challenge/.test(db) && /sessionToken: session\.sessionToken/.test(db) && /managerDeviceId/.test(db) && /volatileManagerSession/.test(db), 'client uses per-device identity and memory-only manager session');
+ok(/async function managerLogin\(/.test(db) && /async function getManagerSession\(/.test(db), 'manager authentication helpers are present');
+ok(/enqueueInTransaction\(tx, name, record, "upsert"\)/.test(db) && /enqueueInTransaction\(tx, name, old, "delete"\)/.test(db), 'local writes and deletes are journaled transactionally');
+ok(/const journalImportedRows = true/.test(db), 'restored rows enter the sync outbox');
+ok(/unaccounted\.length/.test(db) && /acceptedCount !== accepted\.length/.test(db), 'partial push acknowledgements cannot silently pass');
+ok(/meta\.put\(\{ key: "pullCursor", value: finalCursor \}\)/.test(db) && !/pendingAckSeq/.test(db), 'pull cursor is stored locally with atomic apply and no server ACK');
+ok(/current && Number\(current\._syncVersion \|\| 0\) >= Number\(event\.recordVersion \|\| 0\)/.test(db), 'older replayed events cannot overwrite a newer local server version');
+ok(/LOCAL_ONLY_SETTINGS = new Set\(\["lastAutomaticBackupDate", "studentWorkspaceMode"\]\)/.test(db), 'device-only preferences are excluded from synchronization');
+ok(/data-backup-tab="sync"/.test(app) && /runSyncNow/.test(app) && /saveSyncSettings/.test(app), 'manual sync settings and action are available');
+ok(!/رمز مدیر مرکزی|authenticateCentralManager|window\.prompt\("رمز مدیر مرکزی/.test(app), 'sync UI no longer requests central manager password');
+ok(/نشانی سرویس ذخیره شد/.test(app) && /addEventListener\("online", runAutomaticSync\)/.test(app), 'automatic sync retries after reconnect');
+ok(/همگام‌سازی آنلاین فقط با نشست معتبر مدیر مرکزی/.test(app) && /رفتن به صفحه ورود مدیر/.test(app), 'UI restricts online sync to the central manager');
+ok(/managerServerStatus\.apiEnabled === true/.test(app) && /API همگام‌سازی سرور فعلاً خاموش است/.test(app), 'sync controls remain disabled while server API feature gate is off');
+ok(/getSyncConflictDetails/.test(db) && /resolveSyncConflict/.test(db) && /syncV2\.resolveConflict/.test(db), 'client can inspect and resolve shared conflicts');
+ok(/resolutionEventId/.test(db) && /resolutionBaseVersion/.test(db), 'conflict resolution retries reuse a durable idempotency key');
+ok(/applyResolvedConflictState/.test(db) && /row\.status = "resolved"/.test(db), 'resolved records and pending local events are committed together');
+ok(/karamatloo-academy-v3\.0\.10/.test(sw) && /APP_VERSION = "3\.0\.10"/.test(app), 'service worker and app version remain aligned at 3.0.10');
+ok(/google\.accounts\.id\.initialize/.test(app) && /ownerSetManager/.test(app), 'owner manager change uses Google Identity Services');
+ok(/conflictReason=String\(item\.conflictType/.test(app) && /نسخه مبنای تغییر این دستگاه/.test(app), 'conflict cards explain why the server rejected the local base version');
+ok(/sync-conflict-diff-row/.test(app) && /این دستگاه:/.test(app) && /آخرین نسخه سرور:/.test(app), 'conflict cards show changed field values from both versions');
+console.log('ALL CLIENT MANAGER-AUTH STATIC CHECKS PASSED');
+
+ok(db.includes('supersededEventIds') && db.includes('markSyncSuperseded'), 'older local events are closed as superseded and later pulled from server');
+ok(db.includes('modifiedAt: row.payload?._syncUpdatedAt'), 'client sends original record modification timestamp');
+ok(db.includes('event.modifiedAt || source._syncUpdatedAt'), 'client preserves source modification timestamp from pull');

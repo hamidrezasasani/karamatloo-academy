@@ -38,7 +38,7 @@ if(typeof MutationObserver!=="undefined"){
   window.visualViewport?.addEventListener("scroll", update);
 })();
 
-const APP_VERSION = "3.0.0";
+const APP_VERSION = "3.0.10";
 window.KARAMATLOO_APP_VERSION = APP_VERSION;
 const GOOGLE_OAUTH_CLIENT_ID = "754511057778-kkh9ovhb6k6pbegake3se73cprqscvmq.apps.googleusercontent.com";
 const GOOGLE_DRIVE_BACKUP_FOLDER_ID = "1dxy2TthJ3qjdgQyc3b0MaCKi0XlzG5w4";
@@ -183,6 +183,86 @@ async function findLatestBackupInDrive() {
       }
     });
   });
+}
+
+async function uploadManagerPhotoToGoogleDrive(dataUrl, existingFileId = null) {
+  return new Promise((resolve, reject) => {
+    requestGoogleToken(async (token, tokenError) => {
+      if (tokenError) { reject(new Error(tokenError)); return; }
+      try {
+        const match=String(dataUrl||"").match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/i);
+        if(!match) throw new Error("قالب عکس مدیر معتبر نیست.");
+        const mime=match[1].toLowerCase();
+        const binary=atob(match[2]);
+        const bytes=new Uint8Array(binary.length);
+        for(let i=0;i<binary.length;i++) bytes[i]=binary.charCodeAt(i);
+        if(!bytes.length || bytes.length>2*1024*1024) throw new Error("حجم عکس مدیر باید کمتر از ۲ مگابایت باشد.");
+        const blob=new Blob([bytes],{type:mime});
+        let fileId=String(existingFileId||"");
+        if(fileId){
+          const updateResponse=await fetch(`https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(fileId)}?uploadType=media`,{
+            method:"PATCH",headers:{Authorization:`Bearer ${token}`,"Content-Type":mime},body:blob
+          });
+          if(updateResponse.ok){const updated=await updateResponse.json().catch(()=>({id:fileId}));resolve({fileId:updated.id||fileId,folderId:null});return;}
+          if(updateResponse.status!==404 && updateResponse.status!==410){const detail=await updateResponse.text();throw new Error(`به‌روزرسانی عکس قبلی در Drive ناموفق بود (${updateResponse.status}): ${detail}`);}
+        }
+        const parentId=String(GOOGLE_DRIVE_BACKUP_FOLDER_ID||"").trim();
+        if(!parentId) throw new Error("پوشه پشتیبان Google Drive تنظیم نشده است.");
+        const folderName="Karamatloo_Manager_Profile_Photos";
+        const folderQuery=`name = '${folderName}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false and '${parentId}' in parents`;
+        const folderSearch=await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(folderQuery)}&pageSize=1&fields=files(id,name)`,{headers:{Authorization:`Bearer ${token}`}});
+        if(!folderSearch.ok){const detail=await folderSearch.text();throw new Error(`جست‌وجوی پوشه عکس مدیر ناموفق بود (${folderSearch.status}): ${detail}`);}
+        const folderData=await folderSearch.json();
+        let folderId=folderData.files?.[0]?.id||"";
+        if(!folderId){
+          const createFolder=await fetch("https://www.googleapis.com/drive/v3/files?fields=id,name",{
+            method:"POST",headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json"},
+            body:JSON.stringify({name:folderName,mimeType:"application/vnd.google-apps.folder",parents:[parentId]})
+          });
+          if(!createFolder.ok){const detail=await createFolder.text();throw new Error(`ساخت پوشه عکس مدیر ناموفق بود (${createFolder.status}): ${detail}`);}
+          folderId=(await createFolder.json()).id;
+        }
+        const username=String(currentUser?.username||"manager").replace(/[^a-z0-9._-]/gi,"_");
+        const form=new FormData();
+        form.append("metadata",new Blob([JSON.stringify({name:`manager-${username}.jpg`,mimeType:mime,parents:[folderId]})],{type:"application/json"}));
+        form.append("file",blob);
+        const upload=await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name",{
+          method:"POST",headers:{Authorization:`Bearer ${token}`},body:form
+        });
+        if(!upload.ok){const detail=await upload.text();throw new Error(`ذخیره عکس مدیر در Drive ناموفق بود (${upload.status}): ${detail}`);}
+        const file=await upload.json();
+        resolve({fileId:file.id,folderId});
+      } catch(err) { reject(err); }
+    });
+  });
+}
+
+async function saveCurrentManagerPhotoToDrive({quiet=false}={}) {
+  if(!currentUser?.photoDataUrl || !String(currentUser.photoDataUrl).startsWith("data:image/")){
+    const error="ابتدا تصویر حساب مدیر را انتخاب کنید.";
+    if(!quiet) alert(error);
+    return {ok:false,error};
+  }
+  if(!navigator.onLine){
+    const error="تصویر روی همین دستگاه ذخیره است؛ برای ارسال به Google Drive اتصال اینترنت لازم است.";
+    currentUser={...currentUser,photoDriveSyncPending:true,updatedAt:new Date().toISOString()};
+    await AcademyDB.put("users",currentUser);
+    if(!quiet) alert(error);
+    return {ok:false,error};
+  }
+  try{
+    const saved=await uploadManagerPhotoToGoogleDrive(currentUser.photoDataUrl,currentUser.photoDriveFileId||null);
+    currentUser={...currentUser,photoDriveFileId:saved.fileId,photoDriveFolderId:saved.folderId||currentUser.photoDriveFolderId||null,photoDriveSyncPending:false,photoDriveSavedAt:new Date().toISOString(),updatedAt:new Date().toISOString()};
+    await AcademyDB.put("users",currentUser);
+    if(!quiet) alert("تصویر مدیر در پوشه خصوصی Karamatloo_Manager_Profile_Photos در Google Drive ذخیره شد.");
+    return {ok:true};
+  }catch(err){
+    currentUser={...currentUser,photoDriveSyncPending:true,updatedAt:new Date().toISOString()};
+    await AcademyDB.put("users",currentUser);
+    const error=String(err?.message||err);
+    if(!quiet) alert(`تصویر روی دستگاه ذخیره شد، اما ذخیره در Google Drive انجام نشد. از منوی حساب دوباره تلاش کنید.\n${error}`);
+    return {ok:false,error};
+  }
 }
 
 const app = document.getElementById("app");
@@ -434,9 +514,65 @@ function firstEligibleShiftDate(enrollment, shift, course) {
   return null;
 }
 function isEnrollmentActive(enrollment) { return enrollment?.status !== "ended" && enrollment?.status !== "inactive"; }
+function courseAllowsEnrollmentOnDate(course, dateKey) {
+  const date=parseJalaliKey(dateKey);
+  // Catalog status/deletion affects new enrollment choices, not historical attendance.
+  // Historical eligibility is bounded by the course's own effective dates only.
+  if(!course || !date) return false;
+  const start=parseJalaliKey(course.startDate), end=parseJalaliKey(course.endDate);
+  if(start && date<start) return false;
+  if(end && date>end) return false;
+  return true;
+}
+function courseLifecycleLabel(course, dateKey = jalaliKey()) {
+  if(!course) return "دوره نامشخص";
+  if(course.deletedAt) return "حذف‌شده (سوابق محفوظ)";
+  if(course.status==="paused") return "متوقف";
+  if(course.status==="ended") return "پایان‌یافته";
+  if(course.status==="inactive") return "غیرفعال";
+  const date=parseJalaliKey(dateKey), start=parseJalaliKey(course.startDate), end=parseJalaliKey(course.endDate);
+  if(date && start && date<start) return "شروع‌نشده";
+  if(date && end && date>end) return "پایان‌یافته طبق تاریخ";
+  return "فعال";
+}
+function jalaliPreviousDay(dateKey) {
+  const date=jalaliKeyToDate(dateKey);
+  if(!date) return null;
+  date.setDate(date.getDate()-1);
+  return jalaliKey(date);
+}
+function enrollmentActiveOnDate(enrollment, dateKey, course = null) {
+  const date=parseJalaliKey(dateKey);
+  if(!date || !enrollment) return false;
+  if(course && !courseAllowsEnrollmentOnDate(course,dateKey)) return false;
+  const start=parseJalaliKey(enrollment.startDate);
+  const end=parseJalaliKey(enrollment.endDate);
+  if(start && date<start) return false;
+  if(end && date>end) return false;
+  // A closed enrollment remains historically valid through its explicit end date.
+  if((enrollment.status==="ended" || enrollment.status==="inactive") && !end) return false;
+  return true;
+}
+// Capture the class context when attendance is first recorded. Historical attendance
+// must not be relabeled if a course, venue, or shift is renamed or reassigned later.
+function attendanceHistorySnapshot(enrollment, shift, course, venue) {
+  return {
+    enrollmentIdSnapshot: enrollment?.id != null ? Number(enrollment.id) : null,
+    courseIdSnapshot: course?.id != null ? Number(course.id) : (enrollment?.courseId != null ? Number(enrollment.courseId) : null),
+    courseNameSnapshot: String(course?.name || ""),
+    venueIdSnapshot: venue?.id != null ? Number(venue.id) : (shift?.venueId != null ? Number(shift.venueId) : null),
+    venueNameSnapshot: String(venue?.name || ""),
+    shiftIdSnapshot: shift?.id != null ? Number(shift.id) : null,
+    shiftNameSnapshot: String(shift?.name || ""),
+    shiftDaysSnapshot: Array.isArray(shift?.days) ? [...shift.days] : [],
+    shiftStartTimeSnapshot: String(shift?.startTime || ""),
+    shiftEndTimeSnapshot: String(shift?.endTime || "")
+  };
+}
 function enrollmentAllowsAttendance(enrollment, shift, course, dateKey) {
   const date=parseJalaliKey(dateKey);
   if(!date) return false;
+  if(!enrollmentActiveOnDate(enrollment,dateKey,course)) return false;
   const hasStart=parseJalaliKey(enrollment?.startDate)||parseJalaliKey(course?.startDate);
   if(!hasStart) return true;
   const first=firstEligibleShiftDate(enrollment,shift,course);
@@ -776,8 +912,6 @@ async function updateSyncStatusDot() {
 function renderApp(restoreScrollY = null) {
   
 
-
-function renderApp(restoreScrollY = null) {
   app.innerHTML = `
     <header class="topbar">
       <div class="topbar-row">
@@ -785,93 +919,7 @@ function renderApp(restoreScrollY = null) {
           <img class="brand-mark-img" src="icons/academy-logo.png" alt="لوگوی آکادمی والیبال کرامتلو">
           <div><h1>آکادمی والیبال کرامتلو</h1><p>نسخه ${toPersianDigits(APP_VERSION)}</p></div>
         </div>
-        <div class="topbar-user-actions account-menu-wrap">
-          <button type="button" class="sync-status-dot" id="syncStatusDot" title="وضعیت همگام‌سازی" aria-label="وضعیت همگام‌سازی"></button>
-          <input type="file" id="headerUserPhotoInput" accept="image/*" hidden>
-          <button type="button" class="header-user-photo" id="headerUserPhoto" aria-label="حساب کاربری" aria-expanded="false">${currentUser?.photoDataUrl&&String(currentUser.photoDataUrl).startsWith("data:image/")?`<img src="${currentUser.photoDataUrl}" alt="">`:`<span>${escapeHtml((currentUser?.displayName||currentUser?.username||"ک").trim().slice(0,1))}</span>`}</button>
-          <div class="account-dropdown" id="accountDropdown" hidden>
-            <div class="account-dropdown-head"><strong>${escapeHtml(currentUser?.displayName||currentUser?.username||"مدیر")}</strong><small>${escapeHtml(currentUser?.username||"")} · ${currentUser?.role==="admin"?"مدیر":"کاربر"}</small></div>
-            <button type="button" data-account-action="profile">عملیات حساب کاربری</button>
-            <button type="button" data-account-action="photo">تغییر تصویر حساب</button>
-            <button type="button" data-account-action="logout" class="account-logout">خروج از برنامه</button>
-          </div>
-          <button class="logout-action-proxy" id="logoutBtn" type="button" aria-hidden="true" tabindex="-1"></button>
-        </div>
-      </div>
-    </header>
-    <main class="content" id="pageContent"></main>
-    <div class="font-scale-widget" id="fontScaleWidget" aria-label="تنظیم اندازه نوشته"><span class="font-scale-drag" id="fontScaleDrag" role="button" aria-label="جابجایی دکمه‌های زوم" title="برای جابجایی بکشید">⠿</span><button type="button" id="fontScaleDown" aria-label="کوچک‌تر کردن نوشته" title="کوچک‌تر">−</button><button type="button" id="fontScaleUp" aria-label="بزرگ‌تر کردن نوشته" title="بزرگ‌تر">+</button></div>
-    <nav class="bottom-nav" aria-label="منوی اصلی">
-      ${navItems.map(n => `<button class="nav-item ${(currentPage===n.id||(currentPage==="messaging"&&n.id==="students"))?"active":""}" data-page="${n.id}"><span class="nav-icon">${n.icon}</span>${n.label}</button>`).join("")}
-    </nav>`;
-
-  const fontScaleKey = "karamatloo-font-scale";
-  let fontScale = Math.min(130, Math.max(85, Number(localStorage.getItem(fontScaleKey) || 100)));
-  const applyFontScale = () => { app.style.setProperty("--ui-font-scale", String(fontScale / 100)); localStorage.setItem(fontScaleKey, String(fontScale)); };
-  applyFontScale();
-  document.getElementById("fontScaleDown").addEventListener("click", () => { fontScale = Math.max(85, fontScale - 5); applyFontScale(); });
-  document.getElementById("fontScaleUp").addEventListener("click", () => { fontScale = Math.min(130, fontScale + 5); applyFontScale(); });
-
-  const zoomWidget = document.getElementById("fontScaleWidget"), zoomDrag = document.getElementById("fontScaleDrag"), zoomPositionKey = "karamatloo-zoom-widget-position";
-  try { const saved = JSON.parse(localStorage.getItem(zoomPositionKey) || "null"); if (saved && Number.isFinite(saved.left) && Number.isFinite(saved.top)) { zoomWidget.style.left = `${Math.max(0, Math.min(innerWidth - zoomWidget.offsetWidth, saved.left))}px`; zoomWidget.style.top = `${Math.max(0, Math.min(innerHeight - zoomWidget.offsetHeight, saved.top))}px`; zoomWidget.style.bottom = "auto"; } } catch {}
-  let zoomDragState = null;
-  zoomDrag.addEventListener("pointerdown", event => { if (event.button !== undefined && event.button !== 0) return; const rect = zoomWidget.getBoundingClientRect(); zoomDragState = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, left: rect.left, top: rect.top, moved: false }; zoomDrag.setPointerCapture?.(event.pointerId); event.preventDefault(); });
-  zoomDrag.addEventListener("pointermove", event => { if (!zoomDragState || event.pointerId !== zoomDragState.pointerId) return; const dx = event.clientX - zoomDragState.startX, dy = event.clientY - zoomDragState.startY; if (Math.abs(dx) + Math.abs(dy) > 3) zoomDragState.moved = true; if (!zoomDragState.moved) return; const left = Math.max(0, Math.min(innerWidth - zoomWidget.offsetWidth, zoomDragState.left + dx)), top = Math.max(0, Math.min(innerHeight - zoomWidget.offsetHeight, zoomDragState.top + dy)); zoomWidget.style.left = `${left}px`; zoomWidget.style.top = `${top}px`; zoomWidget.style.right = "auto"; zoomWidget.style.bottom = "auto"; });
-  const finishZoomDrag = event => { if (!zoomDragState || event.pointerId !== zoomDragState.pointerId) return; if (zoomDragState.moved) { const rect = zoomWidget.getBoundingClientRect(); localStorage.setItem(zoomPositionKey, JSON.stringify({ left: rect.left, top: rect.top })); } zoomDragState = null; };
-  zoomDrag.addEventListener("pointerup", finishZoomDrag); zoomDrag.addEventListener("pointercancel", finishZoomDrag);
-
-  document.getElementById("syncStatusDot")?.addEventListener("click", () => {
-    currentPage = "syncStatus";
-    renderApp();
-  });
-
-  const userPhotoInput = document.getElementById("headerUserPhotoInput");
-  const accountTrigger = document.getElementById("headerUserPhoto");
-  const accountDropdown = document.getElementById("accountDropdown");
-  accountTrigger.addEventListener("click", () => { accountDropdown.hidden = !accountDropdown.hidden; accountTrigger.setAttribute("aria-expanded", String(!accountDropdown.hidden)); });
-  accountDropdown.querySelectorAll("[data-account-action]").forEach(button => button.addEventListener("click", () => {
-    const action = button.dataset.accountAction;
-    accountDropdown.hidden = true; accountTrigger.setAttribute("aria-expanded", "false");
-    if (action === "photo") userPhotoInput.click();
-    else if (action === "profile") { currentPage = "settings"; settingsTab = currentUser?.role === "admin" ? "users" : "students"; renderApp(); }
-    else if (action === "logout") document.getElementById("logoutBtn")?.click();
-  }));
-  userPhotoInput.addEventListener("change", async () => {
-    const file = userPhotoInput.files?.[0]; if (!file) return;
-    try {
-      if (!file.type.startsWith("image/")) throw new Error("فایل انتخاب‌شده تصویر نیست.");
-      const dataUrl = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onerror = () => reject(new Error("خواندن تصویر انجام نشد.")); reader.onload = () => { const img = new Image(); img.onerror = () => reject(new Error("بازکردن تصویر ممکن نیست.")); img.onload = () => { const scale = Math.min(1, 320 / Math.max(img.width, img.height)), canvas = document.createElement("canvas"); canvas.width = Math.max(1, Math.round(img.width * scale)); canvas.height = Math.max(1, Math.round(img.height * scale)); canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height); resolve(canvas.toDataURL("image/jpeg", .72)); }; img.src = reader.result; }; reader.readAsDataURL(file); });
-      const updated = { ...currentUser, photoDataUrl: dataUrl, updatedAt: new Date().toISOString() }; await AcademyDB.put("users", updated); currentUser = updated; renderApp();
-    } catch (err) { alert(`ذخیره عکس حساب کاربری انجام نشد: ${err.message}`); } finally { userPhotoInput.value = ""; }
-  });
-  document.getElementById("logoutBtn").addEventListener("click", async () => {
-    await logAction("خروج از برنامه");
-    try { await AcademyDB.managerLogout(); } catch (error) { console.warn("Manager session revocation deferred", error); }
-    currentUser = null; managerAuthRetryAt = 0; renderLogin("با موفقیت خارج شدید.");
-  });
-  app.querySelectorAll("[data-page]").forEach(b => b.addEventListener("click", () => {
-    currentPage = b.dataset.page; if (currentPage === "finance") { financeTab = "overview"; financeStudentFilterId = null; } if (currentPage === "attendance") selectedRosterShiftId = null; if (currentPage !== "finance") financeStudentFilterId = null; renderApp();
-  }));
-
-
-
-
-  // به‌روزرسانی دایره وضعیت همگام‌سازی
-  updateSyncStatusDot();
-
-  const pagePromise = renderPage();
-  if (restoreScrollY !== null) {
-    pagePromise.then(() => requestAnimationFrame(() => { if (restoreScrollY === "management-form") { const form = document.querySelector(`#${academyManagementFormOpen}Form`); form?.scrollIntoView({ behavior: "auto", block: "start" }); } else window.scrollTo(0, restoreScrollY); }));
-  }
-}
-  app.innerHTML = `
-    <header class="topbar">
-      <div class="topbar-row">
-        <div class="brand">
-          <img class="brand-mark-img" src="icons/academy-logo.png" alt="لوگوی آکادمی والیبال کرامتلو">
-          <div><h1>آکادمی والیبال کرامتلو</h1><p>نسخه ${toPersianDigits(APP_VERSION)}</p></div>
-        </div>
-        <div class="topbar-user-actions account-menu-wrap"><input type="file" id="headerUserPhotoInput" accept="image/*" hidden><button type="button" class="header-user-photo" id="headerUserPhoto" aria-label="حساب کاربری" aria-expanded="false">${currentUser?.photoDataUrl&&String(currentUser.photoDataUrl).startsWith("data:image/")?`<img src="${currentUser.photoDataUrl}" alt="">`:`<span>${escapeHtml((currentUser?.displayName||currentUser?.username||"ک").trim().slice(0,1))}</span>`}</button><div class="account-dropdown" id="accountDropdown" hidden><div class="account-dropdown-head"><strong>${escapeHtml(currentUser?.displayName||currentUser?.username||"مدیر")}</strong><small>${escapeHtml(currentUser?.username||"")} · ${currentUser?.role==="admin"?"مدیر":"کاربر"}</small></div><button type="button" data-account-action="profile">عملیات حساب کاربری</button><button type="button" data-account-action="photo">تغییر تصویر حساب</button><button type="button" data-account-action="logout" class="account-logout">خروج از برنامه</button></div><button class="logout-action-proxy" id="logoutBtn" type="button" aria-hidden="true" tabindex="-1"></button></div>
+        <div class="topbar-user-actions account-menu-wrap"><input type="file" id="headerUserPhotoInput" accept="image/*" hidden><button type="button" class="header-user-photo" id="headerUserPhoto" aria-label="حساب کاربری" aria-expanded="false">${currentUser?.photoDataUrl&&String(currentUser.photoDataUrl).startsWith("data:image/")?`<img src="${currentUser.photoDataUrl}" alt="">`:`<span>${escapeHtml((currentUser?.displayName||currentUser?.username||"ک").trim().slice(0,1))}</span>`}</button><div class="account-dropdown" id="accountDropdown" hidden><div class="account-dropdown-head"><strong>${escapeHtml(currentUser?.displayName||currentUser?.username||"مدیر")}</strong><small>${escapeHtml(currentUser?.username||"")} · ${currentUser?.role==="admin"?"مدیر":"کاربر"}</small></div><button type="button" data-account-action="profile">عملیات حساب کاربری</button><button type="button" data-account-action="photo">تغییر تصویر حساب</button>${currentUser?.photoDataUrl?`<button type="button" data-account-action="savePhotoToDrive">${currentUser.photoDriveFileId&&!currentUser.photoDriveSyncPending?"به‌روزرسانی تصویر در Google Drive":"ذخیره تصویر در Google Drive"}</button>`:""}<button type="button" data-account-action="logout" class="account-logout">خروج از برنامه</button></div><button class="logout-action-proxy" id="logoutBtn" type="button" aria-hidden="true" tabindex="-1"></button></div>
       </div>
     </header>
     <main class="content" id="pageContent"></main>
@@ -900,6 +948,7 @@ function renderApp(restoreScrollY = null) {
     const action=button.dataset.accountAction;
     accountDropdown.hidden=true;accountTrigger.setAttribute("aria-expanded","false");
     if(action==="photo")userPhotoInput.click();
+    else if(action==="savePhotoToDrive")saveCurrentManagerPhotoToDrive().then(()=>renderApp());
     else if(action==="profile"){currentPage="settings";settingsTab=currentUser?.role==="admin"?"users":"students";renderApp();}
     else if(action==="logout")document.getElementById("logoutBtn")?.click();
   }));
@@ -908,7 +957,11 @@ function renderApp(restoreScrollY = null) {
     try{
       if(!file.type.startsWith("image/"))throw new Error("فایل انتخاب‌شده تصویر نیست.");
       const dataUrl=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(new Error("خواندن تصویر انجام نشد."));reader.onload=()=>{const img=new Image();img.onerror=()=>reject(new Error("بازکردن تصویر ممکن نیست."));img.onload=()=>{const scale=Math.min(1,320/Math.max(img.width,img.height)),canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.round(img.width*scale));canvas.height=Math.max(1,Math.round(img.height*scale));canvas.getContext("2d").drawImage(img,0,0,canvas.width,canvas.height);resolve(canvas.toDataURL("image/jpeg",.72));};img.src=reader.result;};reader.readAsDataURL(file);});
-      const updated={...currentUser,photoDataUrl:dataUrl,updatedAt:new Date().toISOString()};await AcademyDB.put("users",updated);currentUser=updated;renderApp();
+      const updated={...currentUser,photoDataUrl:dataUrl,photoDriveSyncPending:true,updatedAt:new Date().toISOString()};await AcademyDB.put("users",updated);currentUser=updated;
+      const driveResult=await saveCurrentManagerPhotoToDrive({quiet:true});
+      if(!driveResult.ok)alert(`عکس روی دستگاه ذخیره شد؛ ذخیره در Google Drive انجام نشد. می‌توانید بعداً از منوی حساب دوباره تلاش کنید.\n${driveResult.error||""}`);
+      else alert("عکس حساب روی دستگاه و در پوشه خصوصی Google Drive ذخیره شد.");
+      renderApp();
     }catch(err){alert(`ذخیره عکس حساب کاربری انجام نشد: ${err.message}`);}finally{userPhotoInput.value="";}
   });
   document.getElementById("logoutBtn").addEventListener("click", async () => {
@@ -948,13 +1001,15 @@ async function ensureMonthlyTuitionCharges() {
   let created=0;
   for(const en of enrollments){
     if(en.feePeriod==="session") continue;
-    const firstClassDate=enrollmentFirstClassDate(en,shifts,courses);
+    const firstClassDate=en.billingStartDate || enrollmentFirstClassDate(en,shifts,courses);
     const startMonth=jalaliDateMonth(firstClassDate);
     if(!startMonth)continue;
     await removePreStartTuitionCharges(en,firstClassDate,existingCharges);
     if(startMonth>currentMonth)continue;
     let endMonth=(en.status==="ended"||en.status==="inactive")?jalaliDateMonth(en.endDate):null;
     if(en.status==="inactive"&&endMonth)endMonth=shiftJalaliMonth(endMonth,-1);
+    const courseEndMonth=jalaliDateMonth(courses.find(c=>Number(c.id)===Number(en.courseId))?.endDate);
+    if(courseEndMonth && (!endMonth || courseEndMonth<endMonth)) endMonth=courseEndMonth;
     let month=startMonth,guard=0;
     while(month<=currentMonth&&(!endMonth||month<=endMonth)&&guard++<180){
       const key=`${Number(en.id)}:${month}`;
@@ -1058,7 +1113,7 @@ async function renderPage() {
     ]);
     const today=new Date();
     const todayKey=jalaliKey(today);
-    const activeEnrollments=enrollments.filter(en=>isEnrollmentActive(en));
+    const activeEnrollments=enrollments;
     const shiftIdsForHome=en=>Array.isArray(en.shiftIds)&&en.shiftIds.length?en.shiftIds.map(Number):(en.shiftId!=null?[Number(en.shiftId)]:[]);
     const scheduledTodayShifts=shifts.filter(sh=>{
       if(sh.status==="inactive" || !shiftOccursOn(sh,today))return false;
@@ -1093,6 +1148,11 @@ async function renderPage() {
       const eligibleToday=scheduledTodayShifts.some(sh=>ids.includes(Number(sh.id))&&enrollmentAllowsAttendance(en,sh,courses.find(c=>Number(c.id)===Number(sh.courseId)),todayKey));
       if(eligibleToday)todayStudentIds.add(Number(en.studentId));
     });
+    const todaySessionIds=new Set(sessions.filter(se=>se.date===todayKey&&se.status!=="cancelled").map(se=>Number(se.id)));
+    const todayAttendanceRows=allAttendance.filter(a=>todaySessionIds.has(Number(a.sessionId))&&a.studentId!=null);
+    const todayPresentCount=todayAttendanceRows.filter(a=>a.status==="present"||a.status==="late").length;
+    const todayAbsentCount=todayAttendanceRows.filter(a=>a.status==="absent").length;
+    const todayRecordedCount=todayAttendanceRows.filter(a=>a.status!=="unmarked").length;
     const todayDebtorRows=[];
     for(const studentId of todayStudentIds){
       const st=studentByIdHome.get(studentId); if(!st)continue;
@@ -1125,7 +1185,7 @@ async function renderPage() {
         const existing=allAttendance.find(a=>Number(a.sessionId)===Number(se.id)&&Number(a.studentId)===sid);
         if(existing&&existing.status!=="unmarked")continue;
         if(existing){existing.status="absent";existing.updatedAt=new Date().toISOString();await AcademyDB.put("attendance",existing);}
-        else {const newId=await AcademyDB.add("attendance",{sessionId:se.id,shiftId:Number(sh.id),date:todayKey,studentId:sid,type:"enrolled",status:"absent",createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()});allAttendance.push({id:newId,sessionId:se.id,shiftId:Number(sh.id),date:todayKey,studentId:sid,type:"enrolled",status:"absent"});}
+        else {const enrollment=activeEnrollments.find(en=>Number(en.studentId)===sid&&shiftIdsForHome(en).includes(Number(sh.id))&&enrollmentAllowsAttendance(en,sh,courses.find(c=>Number(c.id)===Number(sh.courseId)),todayKey));const course=courses.find(c=>Number(c.id)===Number(sh.courseId));const venue=venues.find(v=>Number(v.id)===Number(sh.venueId));const newId=await AcademyDB.add("attendance",{sessionId:se.id,shiftId:Number(sh.id),date:todayKey,studentId:sid,type:"enrolled",status:"absent",...attendanceHistorySnapshot(enrollment,sh,course,venue),createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()});allAttendance.push({id:newId,sessionId:se.id,shiftId:Number(sh.id),date:todayKey,studentId:sid,type:"enrolled",status:"absent"});}
       }
     }
     const followupSessions=sessions.filter(se=>se.date===todayKey && se.status!=="cancelled").map(se=>{
@@ -1148,19 +1208,23 @@ async function renderPage() {
       const state=session?.status==="cancelled"?"جلسه لغو شده":session?"جلسه ثبت شده":"برنامه امروز";
       return `<article class="today-shift-card"><div class="today-shift-info"><strong>${escapeHtml(sh.startTime||"--:--")} تا ${escapeHtml(sh.endTime||"--:--")}</strong><span>${escapeHtml(sh.name||"شیفت والیبال")} · ${escapeHtml(venue?.name||"سالن نامشخص")}</span><small>${escapeHtml(course?.name||"دوره نامشخص")} · ${toPersianDigits(count)} هنرجو · ${state}</small></div><button type="button" class="small-primary" data-start-shift="${sh.id}">حضور و غیاب</button></article>`;
     }).join(""):`<p class="empty-state">برای امروز شیفتی در برنامه هفتگی ثبت نشده است.</p>`;
+    const homeWelcomeName=currentUser?.displayName||"زینب کرامتلو";
     host.innerHTML = `
-      <div class="home-welcome-row"><p class="welcome">زینب کرامتلو، خوش آمدید</p><button class="reminder-bell" id="reminderBell" aria-label="بدهکاران شیفت‌های امروز">🔔<span class="reminder-count">${toPersianDigits(todayDebtorRows.length)}</span></button></div>
+      <div class="home-welcome-row"><p class="welcome">${escapeHtml(homeWelcomeName)}، خوش آمدید</p><button class="reminder-bell" id="reminderBell" aria-label="بدهکاران شیفت‌های امروز">🔔<span class="reminder-count">${toPersianDigits(todayDebtorRows.length)}</span></button></div>
+      <section class="home-stats-grid" aria-label="خلاصه امروز">
+        <article class="home-stat"><small>شیفت‌های برنامه‌ریزی‌شده</small><strong>${toPersianDigits(scheduledTodayShifts.length)}</strong></article>
+        <article class="home-stat"><small>هنرجویان دارای کلاس</small><strong>${toPersianDigits(todayStudentIds.size)}</strong></article>
+        <article class="home-stat"><small>ثبت حضور و تأخیر</small><strong>${toPersianDigits(todayPresentCount)}</strong></article>
+        <article class="home-stat"><small>غیبت ثبت‌شده</small><strong>${toPersianDigits(todayAbsentCount)}</strong></article>
+      </section>
+      <p class="home-attendance-progress muted-note">وضعیت ثبت حضور و غیاب: ${toPersianDigits(todayRecordedCount)} رکورد ثبت‌شده از ${toPersianDigits(todayAttendanceRows.length)} رکورد جلسه‌های امروز</p>
       <section class="panel today-debtors-panel" id="todayDebtorsPanel" hidden><div class="today-shifts-heading"><div><h2>بدهکاران شیفت‌های امروز</h2><p class="muted-note">${toPersianDigits(todayDebtorRows.length)} هنرجو · مجموع بدهی ${moneyLabel(todayDebtorTotal)}</p></div></div><div class="record-list">${todayDebtorsHtml}</div></section>
       <section class="panel today-shifts-panel">
         <div class="today-shifts-heading"><div><h2>شیفت‌های امروز</h2><p class="muted-note">${escapeHtml(formatJalaliDate(today,true))}</p></div><span class="roster-count">${toPersianDigits(todayShifts.length)} شیفت</span></div>
         <div class="today-shift-list">${todayShiftCards}</div>
       </section>
       <section class="panel"><div class="today-shifts-heading"><div><h2>پیگیری غیبت‌های امروز</h2><p class="muted-note">در صورت ورود هنرجو، وضعیت او را همین‌جا به «تأخیر» تغییر دهید.</p></div></div>${followupHtml}</section>
-      <h2 class="section-title">مدیریت آکادمی</h2>
-      <section class="quick-links home-management-links">
-        ${currentUser?.role === "admin" ? `<button class="quick-link" data-go="users"><span>👤</span>حساب‌های کاربری</button>` : ""}
-        <button class="quick-link" data-go="courses"><span>🏐</span>دوره‌ها و شیفت‌ها</button>
-      </section>`;
+`;
     host.querySelectorAll("[data-report-mode]").forEach(btn=>btn.addEventListener("click",()=>{reportPresetType=btn.dataset.reportMode;currentPage="reports";renderApp();}));
     host.querySelectorAll("[data-start-shift]").forEach(btn=>btn.addEventListener("click",()=>{
       selectedRosterShiftId=Number(btn.dataset.startShift); selectedAttendanceDate=todayKey; currentPage="attendance"; renderApp();
@@ -1169,7 +1233,7 @@ async function renderPage() {
       const id=Number(btn.dataset.lateAttendance); const rows=await AcademyDB.getAll("attendance"); const rec=rows.find(x=>Number(x.id)===id); if(!rec)return;
       rec.status="late"; rec.updatedAt=new Date().toISOString(); await AcademyDB.put("attendance",rec);
       // Keep per-session tuition consistent when this student is billed by attendance.
-      const ens=await AcademyDB.getAll("enrollments"); const recShift=await AcademyDB.get("shifts",Number(rec.shiftId)); const recCourse=recShift?await AcademyDB.get("courses",Number(recShift.courseId)):null; const en=ens.find(x=>Number(x.studentId)===Number(rec.studentId)&&isEnrollmentActive(x)&&x.feePeriod==="session"&&enrollmentShiftIds(x).includes(Number(rec.shiftId))&&enrollmentAllowsAttendance(x,recShift,recCourse,rec.date));
+      const ens=await AcademyDB.getAll("enrollments"); const recShift=await AcademyDB.get("shifts",Number(rec.shiftId)); const recCourse=recShift?await AcademyDB.get("courses",Number(recShift.courseId)):null; const en=ens.find(x=>Number(x.studentId)===Number(rec.studentId)&&enrollmentActiveOnDate(x,rec.date)&&x.feePeriod==="session"&&enrollmentShiftIds(x).includes(Number(rec.shiftId))&&enrollmentAllowsAttendance(x,recShift,recCourse,rec.date));
       if(en&&Number(en.sessionFee)>0){const charges=await AcademyDB.getAll("financeCharges");if(!charges.some(ch=>Number(ch.attendanceId)===id))await AcademyDB.add("financeCharges",{studentId:Number(rec.studentId),enrollmentId:Number(en.id),courseId:Number(en.courseId),attendanceId:id,date:rec.date,month:jalaliDateMonth(rec.date),amount:Number(en.sessionFee),kind:"session",description:`شهریه جلسه حضور · ${rec.date}`,createdAt:new Date().toISOString(),createdBy:currentUser?.username||""});}
       await logAction("اصلاح غیبت به ورود با تأخیر",`${rec.studentId} · ${rec.date}`); renderApp();
     }));
@@ -1250,6 +1314,24 @@ async function renderSettings(host) {
   panel.querySelectorAll("#usersBack,#backHome").forEach(button=>button.addEventListener("click",()=>{settingsTab="students";renderApp();}));
 }
 
+function getStudentShiftAgeGroups(studentId, enrollments, shifts) {
+  const groups = new Set();
+  const ageGroupByShiftName = { "کودکان":"children", "نوجوانان":"teens", "بزرگسالان":"adults" };
+  enrollments
+    .filter(en => Number(en.studentId) === Number(studentId) && isEnrollmentActive(en))
+    .forEach(en => {
+      const ids = Array.isArray(en.shiftIds) && en.shiftIds.length
+        ? en.shiftIds.map(Number)
+        : (en.shiftId != null ? [Number(en.shiftId)] : []);
+      ids.forEach(id => {
+        const shift = shifts.find(sh => Number(sh.id) === id);
+        const group = shift ? ageGroupByShiftName[String(shift.name || "").trim()] : null;
+        if (group) groups.add(group);
+      });
+    });
+  return groups.size ? groups : new Set(["unknown"]);
+}
+
 async function renderStudents(host) {
   const workspaceMode = await getStudentWorkspaceMode();
   const [studentRows, allEnrollments, allShifts] = await Promise.all([
@@ -1280,13 +1362,14 @@ async function renderStudents(host) {
     </section>
     <div class="student-tools student-tools-clean">
       <input id="studentSearch" class="search-input" type="search" placeholder="جست‌وجوی نام، کد یا شماره تماس">
-      <div class="student-toolbar"><select id="studentStatus" class="filter-select status-filter" aria-label="وضعیت"><option value="active" selected>فعال</option><option value="all">همه</option><option value="inactive">غیرفعال</option><option value="archived">بایگانی‌شده</option><option value="session">جلسه‌ای</option><option value="monthly">ماهانه</option></select></div>
+      <div class="student-toolbar"><select id="studentStatus" class="filter-select status-filter" aria-label="وضعیت هنرجو"><option value="active" selected>وضعیت: فعال</option><option value="all">وضعیت: همه</option><option value="inactive">وضعیت: غیرفعال</option><option value="archived">وضعیت: بایگانی‌شده</option><option value="session">نوع: جلسه‌ای</option><option value="monthly">نوع: ماهانه</option></select><select id="studentAgeGroup" class="filter-select age-filter" aria-label="رده سنی"><option value="all">رده سنی: همه</option><option value="children">کودکان</option><option value="teens">نوجوانان</option><option value="adults">بزرگسالان</option><option value="unknown">بدون رده سنی مشخص</option></select></div>
       <div class="shift-assign-row student-bulk-actions" id="studentBulkActions"><button class="small-primary" id="openSelectedProfile" disabled>پرونده</button><button class="secondary-button" id="editSelectedStudents" disabled>ویرایش</button><button class="secondary-button" id="assignShiftBtn" disabled>شیفت ✎</button><button type="button" class="danger-button" id="deleteSelectedStudents" disabled>حذف</button><span class="muted-note" id="selectedStudentCount">۰ انتخاب</span></div>
     </div>
     <div id="studentResults" class="student-results"></div>
     <div class="student-floating-actions" id="studentFloatingActions" hidden><button type="button" id="floatingStudentEdit" aria-label="ویرایش" title="ویرایش">✎</button><button type="button" id="floatingStudentDelete" aria-label="حذف" title="حذف">×</button><div class="student-floating-shift-wrap"><button type="button" id="floatingStudentShift" aria-label="شیفت" title="شیفت">شیفت ▾</button><div class="student-floating-shift-menu" id="floatingStudentShiftMenu" hidden><button type="button" id="floatingStudentManageShift">مدیریت شیفت‌ها</button></div></div></div>`;
   const search = host.querySelector("#studentSearch");
   const status = host.querySelector("#studentStatus");
+  const ageGroup = host.querySelector("#studentAgeGroup");
   // Keep selections in memory across list redraws and search/filter changes.
   const selectedStudentIds = new Set();
   const selectedIds = () => [...selectedStudentIds].filter(id => students.some(s => Number(s.id) === Number(id)));
@@ -1306,9 +1389,11 @@ async function renderStudents(host) {
       const activeMatch = ["session","monthly"].includes(status.value)
         ? allEnrollments.some(en=>Number(en.studentId)===Number(s.id)&&isEnrollmentActive(en)&&(status.value==="session" ? en.feePeriod==="session" : en.feePeriod!=="session"))
         : status.value === "all" || (status.value === "active" ? !["inactive","archived"].includes(s.status) : status.value === "inactive" ? s.status === "inactive" : s.status === "archived");
+      const studentShiftAgeGroups = getStudentShiftAgeGroups(s.id, allEnrollments, allShifts);
+      const ageMatch = ageGroup.value === "all" || studentShiftAgeGroups.has(ageGroup.value);
       const hay = normalizeText(`${fullName(s)} ${s.code} ${s.phone} ${s.guardianPhone || ""} ${s.guardianName || ""}`);
       const digitHay = normalizeDigits(`${s.phone || ""} ${s.guardianPhone || ""}`);
-      return activeMatch && (!q || hay.includes(q) || (qDigits && digitHay.includes(qDigits)));
+      return activeMatch && ageMatch && (!q || hay.includes(q) || (qDigits && digitHay.includes(qDigits)));
     });
     const results = host.querySelector("#studentResults");
     if (!filtered.length) {
@@ -1336,6 +1421,7 @@ async function renderStudents(host) {
   };
   search.addEventListener("input", draw);
   status.addEventListener("change", draw);
+  ageGroup.addEventListener("change", draw);
   host.querySelector("#addStudentBtn").addEventListener("click", () => showStudentForm());
   host.querySelector("#openStudentMessaging").addEventListener("click", () => { currentPage="messaging"; renderApp(); });
   const excelPanel=host.querySelector("#studentExcelImportPanel"), excelFile=host.querySelector("#studentExcelFile"), excelPreview=host.querySelector("#studentExcelPreview"), excelApply=host.querySelector("#studentExcelApplyBtn"), excelMessage=host.querySelector("#studentExcelMessage");
@@ -1443,7 +1529,8 @@ async function renderBulkEnrollments() {
     AcademyDB.getAll("venues"), AcademyDB.getAll("enrollments")
   ]);
   const activeStudents = students.filter(s => s.status !== "inactive").sort((a,b) => fullName(a).localeCompare(fullName(b), "fa"));
-  const activeCourses = courses.filter(c => !c.deletedAt && c.status !== "ended" && c.status !== "inactive");
+  const todayForCourses=jalaliKey();
+  const activeCourses = courses.filter(c => !c.deletedAt && c.status === "active" && (!parseJalaliKey(c.endDate) || parseJalaliKey(c.endDate)>=todayForCourses));
   const activeShifts = shifts.filter(sh => !sh.deletedAt && sh.status !== "inactive");
   const courseOptions = activeCourses.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("");
   const daysMap = WEEKDAY_NAMES;
@@ -1458,15 +1545,7 @@ async function renderBulkEnrollments() {
   host.innerHTML = `
     <div class="page-heading"><div><h2>ثبت‌نام گروهی هنرجویان</h2><div class="muted-note">یک یا چند هنرجو را انتخاب کنید و ثبت دوره و شیفت را یکجا انجام دهید.</div></div><button class="back-button" id="bulkBack">بازگشت</button></div>
     <section class="panel">
-      <h2>۱. انتخاب دوره و شیفت‌ها</h2>
-      <div class="form-grid">
-        <label class="field"><span>دوره</span><select id="bulkCourse" required><option value="">انتخاب دوره</option>${courseOptions}</select></label>
-        <label class="field"><span>تاریخ شروع کلاس‌ها</span><input id="bulkStartDate" maxlength="10" placeholder="۱۴۰۵/۰۹/۱۸"></label>
-      </div>
-      <div class="field"><span>شیفت‌های موردنظر</span><div id="bulkShiftRows" class="enrollment-shift-rows"><p class="muted-note">ابتدا دوره را انتخاب کنید.</p></div></div>
-    </section>
-    <section class="panel">
-      <h2>۲. انتخاب هنرجویان</h2>
+      <h2>۱. انتخاب هنرجویان</h2>
       <div class="bulk-student-picker">
         <details id="bulkStudentDropdown" class="bulk-student-dropdown">
           <summary><span id="bulkStudentSummary">انتخاب یک یا چند هنرجو</span><span class="bulk-chevron">⌄</span></summary>
@@ -1480,17 +1559,25 @@ async function renderBulkEnrollments() {
       </div>
       <div id="bulkSelectionSummary" class="muted-note">هنوز هنرجویی انتخاب نشده است.</div>
     </section>
-    <section class="panel">
+    <section class="panel" id="bulkCourseShiftPanel" hidden>
+      <h2>۲. انتخاب دوره و شیفت‌های مقصد</h2>
+      <div class="form-grid">
+        <label class="field"><span>دوره</span><select id="bulkCourse" required><option value="">انتخاب دوره</option>${courseOptions}</select></label>
+        <label class="field"><span>تاریخ مؤثر شروع یا انتقال</span><input id="bulkStartDate" maxlength="10" placeholder="۱۴۰۵/۰۹/۱۸"></label>
+      </div>
+      <div class="field"><span>شیفت‌های موردنظر</span><div id="bulkShiftRows" class="enrollment-shift-rows"><p class="muted-note">ابتدا دوره را انتخاب کنید.</p></div></div>
+    </section>
+    <section class="panel" id="bulkFeePanel" hidden>
       <h2>۳. تعیین شهریه برای این گروه</h2>
       <div class="form-grid">
         <label class="field" id="bulkMonthlyField"><span>شهریه ماهانه گروه (تومان)</span><input id="bulkMonthlyFee" type="text" inputmode="numeric" data-money-input min="0" placeholder="شهریه دوره"></label>
         <label class="field" id="bulkFirstMonthField" hidden><span>شهریه توافقی ماه اول (برای شروع وسط ماه الزامی، تومان)</span><input id="bulkFirstMonthFee" type="text" inputmode="numeric" data-money-input min="0" disabled placeholder="مبلغ توافق‌شده ماه اول را وارد کنید"></label>
       </div>
-      <label class="field"><span><input type="checkbox" id="bulkApplyFeeToExisting"> تغییر روش/مبلغ شهریه ثبت‌نام‌های قبلیِ انتخاب‌شده هم اعمال شود</span></label>
+      <label class="field"><span><input type="checkbox" id="bulkApplyFeeToExisting"> شهریه تعیین‌شده برای ثبت‌نام‌های انتقالی هم اعمال شود</span></label>
       <label class="field"><span><input type="checkbox" id="bulkSessionMode"> محاسبه شهریه به‌صورت جلسه‌ای</span></label>
       <div class="field" id="bulkSessionFeeField" hidden><label class="field"><span>شهریه هر جلسه (تومان)</span><input id="bulkSessionFee" type="text" inputmode="numeric" data-money-input min="1" disabled placeholder="مبلغ هر جلسه حضور"></label><small class="muted-note">فقط حضور یا تأخیر ثبت‌شده مشمول شهریه جلسه‌ای است.</small></div>
       <label class="field"><span>توضیحات ثبت‌نام</span><textarea id="bulkNotes" rows="2" placeholder="توضیحات مشترک برای هنرجویان جدید"></textarea></label>
-      <p class="muted-note">برای هنرجویان جدید، شهریه بالا ثبت می‌شود. برای هنرجویانی که قبلاً در همین دوره ثبت‌نام دارند، به‌طور پیش‌فرض فقط شیفت‌های جدید اضافه می‌شود و شهریه قبلی حفظ می‌شود؛ اگر تیک تغییر شهریه ثبت‌نام‌های قبلی را بزنید، روش و مبلغ شهریه آن‌ها نیز تغییر می‌کند. مبالغ صورتحساب‌های قبلی دست‌نخورده می‌ماند.</p>
+      <p class="muted-note">برای هر هنرجو یک ثبت‌نام جدید از تاریخ مؤثر ساخته می‌شود و ثبت‌نام فعال قبلی با پایان روز قبل بسته می‌شود. اگر فقط سالن یا شیفت در همان دوره تغییر کند، شهریه قبلی حفظ می‌شود و صورتحساب ماهانه جدید از ماه بعد آغاز خواهد شد؛ در انتقال به دوره دیگر، شهریه دوره مقصد ثبت می‌شود. صورتحساب‌ها و پرداخت‌های قبلی دست‌نخورده می‌مانند.</p>
       <div class="form-error" id="bulkError"></div>
       <div class="form-actions"><button type="button" class="small-primary" id="bulkSubmit">ثبت برای هنرجویان انتخاب‌شده</button></div>
     </section>`;
@@ -1506,8 +1593,12 @@ async function renderBulkEnrollments() {
   const sessionFeeField = host.querySelector("#bulkSessionFeeField");
   const sessionFeeInput = host.querySelector("#bulkSessionFee");
   const isMidMonth = value => { const v = parseJalaliKey(value); return !!v && Number(v.split("/")[2]) > 1; };
-  function activeEnrollmentsFor(studentId, courseId) {
-    return enrollments.filter(en => Number(en.studentId) === Number(studentId) && Number(en.courseId) === Number(courseId) && isEnrollmentActive(en));
+  function bulkEffectiveDate() { return parseJalaliKey(host.querySelector("#bulkStartDate")?.value) || jalaliKey(); }
+  function activeEnrollmentsFor(studentId, courseId = null) {
+    const effectiveDate=bulkEffectiveDate();
+    return enrollments.filter(en => Number(en.studentId) === Number(studentId) && isEnrollmentActive(en)
+      && (!en.endDate || String(en.endDate)>=effectiveDate)
+      && (courseId==null || Number(en.courseId) === Number(courseId)));
   }
   function studentShiftState(studentId) {
     const existing = courseSelect.value ? activeEnrollmentsFor(studentId, Number(courseSelect.value)) : enrollments.filter(en => Number(en.studentId) === Number(studentId) && isEnrollmentActive(en));
@@ -1539,6 +1630,9 @@ async function renderBulkEnrollments() {
     host.querySelector("#bulkStudentSummary").textContent = selected.length ? `${toPersianDigits(selected.length)} هنرجو انتخاب شده` : "انتخاب یک یا چند هنرجو";
     const names = selected.slice(0,5).map(fullName).join("، ");
     host.querySelector("#bulkSelectionSummary").textContent = selected.length ? `${names}${selected.length > 5 ? ` و ${toPersianDigits(selected.length-5)} نفر دیگر` : ""}` : "هنوز هنرجویی انتخاب نشده است.";
+    host.querySelector("#bulkCourseShiftPanel").hidden = selected.length===0;
+    host.querySelector("#bulkFeePanel").hidden = selected.length===0;
+    host.querySelector("#bulkSelectEligible").disabled = !courseSelect.value || selectedShiftIds.length===0;
   }
   function updateBulkBillingFields() {
     const session = sessionToggle.checked;
@@ -1548,7 +1642,7 @@ async function renderBulkEnrollments() {
     sessionFeeField.hidden = !session;
     sessionFeeInput.disabled = !session;
     sessionFeeInput.required = session;
-    const hasNewSelected = selectedStudentIds.some(id => activeEnrollmentsFor(id, Number(courseSelect.value)).length === 0);
+    const hasNewSelected = selectedStudentIds.some(id => { const source=activeEnrollmentsFor(id); return !source.length || source.some(en=>Number(en.courseId)!==Number(courseSelect.value)); });
     const showFirst = !session && !!courseSelect.value && hasNewSelected && isMidMonth(host.querySelector("#bulkStartDate").value);
     firstMonthField.hidden = !showFirst;
     firstMonthInput.disabled = !showFirst;
@@ -1564,24 +1658,25 @@ async function renderBulkEnrollments() {
     shiftRows.querySelectorAll('input[type="checkbox"]').forEach(ch => ch.addEventListener("change", () => {
       const id = Number(ch.value);
       selectedShiftIds = ch.checked ? [...selectedShiftIds.filter(x => x !== id), id] : selectedShiftIds.filter(x => x !== id);
-      renderStudentOptions(); updateBulkBillingFields(); host.querySelector("#bulkError").textContent = "";
+      renderStudentOptions(); updateStudentSummary(); updateBulkBillingFields(); host.querySelector("#bulkError").textContent = "";
     }));
   }
   courseSelect.addEventListener("change", () => {
     const course = activeCourses.find(c => Number(c.id) === Number(courseSelect.value));
     selectedShiftIds = [];
     monthlyInput.value = formatMoneyInput(course ? (course.monthlyFee ?? course.fee ?? "") : "");
-    host.querySelector("#bulkStartDate").value = course?.startDate || jalaliKey();
+    const today=jalaliKey(),courseStart=parseJalaliKey(course?.startDate);
+    host.querySelector("#bulkStartDate").value = courseStart && courseStart>today ? courseStart : today;
     firstMonthInput.value = "";
     renderShiftChoices(); renderStudentOptions(); updateStudentSummary(); updateBulkBillingFields();
   });
   host.querySelector("#bulkStartDate").value = jalaliKey();
-  host.querySelector("#bulkStartDate").addEventListener("input", updateBulkBillingFields);
-  host.querySelector("#bulkStartDate").addEventListener("change", updateBulkBillingFields);
+  host.querySelector("#bulkStartDate").addEventListener("input", () => { renderStudentOptions(); updateBulkBillingFields(); });
+  host.querySelector("#bulkStartDate").addEventListener("change", () => { renderStudentOptions(); updateBulkBillingFields(); });
   sessionToggle.addEventListener("change", updateBulkBillingFields);
   host.querySelector("#bulkStudentSearch").addEventListener("input", renderStudentOptions);
   host.querySelector("#bulkSelectEligible").addEventListener("click", () => {
-    selectedStudentIds = activeStudents.filter(st => studentShiftState(st.id) !== "all").map(st => Number(st.id));
+    selectedStudentIds = activeStudents.filter(st => !studentShiftState(st.id).complete).map(st => Number(st.id));
     renderStudentOptions(); updateStudentSummary(); updateBulkBillingFields();
   });
   host.querySelector("#bulkClearStudents").addEventListener("click", () => { selectedStudentIds = []; renderStudentOptions(); updateStudentSummary(); updateBulkBillingFields(); });
@@ -1589,66 +1684,84 @@ async function renderBulkEnrollments() {
   host.querySelector("#bulkSubmit").addEventListener("click", async () => {
     const error = host.querySelector("#bulkError"); error.textContent = "";
     const courseId = Number(courseSelect.value);
+    const targetCourse=activeCourses.find(c=>Number(c.id)===courseId);
     const chosenShifts = selectedShiftIds.map(id => activeShifts.find(sh => Number(sh.id) === id && Number(sh.courseId) === courseId)).filter(Boolean);
-    if (!courseId || !activeCourses.some(c => Number(c.id) === courseId)) { error.textContent = "ابتدا یک دوره معتبر انتخاب کنید."; return; }
+    if (!courseId || !targetCourse) { error.textContent = "ابتدا یک دوره معتبر انتخاب کنید."; return; }
     if (!chosenShifts.length || chosenShifts.length !== selectedShiftIds.length) { error.textContent = "حداقل یک شیفت از همین دوره انتخاب کنید."; return; }
     if (!selectedStudentIds.length) { error.textContent = "حداقل یک هنرجو انتخاب کنید."; studentDropdown.open = true; return; }
-    const startDate = parseJalaliKey(host.querySelector("#bulkStartDate").value);
-    if (!startDate) { error.textContent = "تاریخ شروع کلاس‌ها معتبر نیست."; return; }
+    const effectiveDate = parseJalaliKey(host.querySelector("#bulkStartDate").value);
+    if (!effectiveDate) { error.textContent = "تاریخ مؤثر معتبر نیست."; return; }
+    const courseStart=parseJalaliKey(targetCourse.startDate), courseEnd=parseJalaliKey(targetCourse.endDate);
+    if(courseStart && effectiveDate<courseStart){error.textContent=`تاریخ مؤثر نمی‌تواند قبل از شروع دوره مقصد (${targetCourse.startDate}) باشد.`;return;}
+    if(courseEnd && effectiveDate>courseEnd){error.textContent=`تاریخ مؤثر بعد از پایان دوره مقصد (${targetCourse.endDate}) است؛ دوره دیگری انتخاب کنید.`;return;}
     const sessionMode = sessionToggle.checked;
     const monthlyFee = parseMoney(monthlyInput.value);
     const sessionFee = parseMoney(sessionFeeInput.value);
-    const newStudentIds = selectedStudentIds.filter(id => activeEnrollmentsFor(id, courseId).length === 0);
-    const existingSelectedIds = selectedStudentIds.filter(id => activeEnrollmentsFor(id, courseId).length > 0);
-    const hasFeeTargets = newStudentIds.length > 0 || (applyFeeToExisting.checked && existingSelectedIds.length > 0);
-    if (!sessionMode && hasFeeTargets && (monthlyInput.value === "" || !Number.isFinite(monthlyFee) || monthlyFee < 0)) { error.textContent = "شهریه ماهانه را وارد کنید."; monthlyInput.focus(); return; }
-    const bulkStartDay = Number(startDate.split("/")[2]);
+    const previousDay=jalaliPreviousDay(effectiveDate);
+    if(!previousDay){error.textContent="تبدیل تاریخ مؤثر انجام نشد.";return;}
+    const selectedPlans=selectedStudentIds.map(studentId=>{
+      const sourceRows=activeEnrollmentsFor(studentId);
+      const targetRows=sourceRows.filter(en=>Number(en.courseId)===courseId);
+      const exact=sourceRows.length===1 && targetRows.length===1 && (()=>{
+        const before=shiftIdsFor(targetRows[0]).map(Number).sort((a,b)=>a-b);
+        const after=selectedShiftIds.map(Number).sort((a,b)=>a-b);
+        return before.length===after.length && before.every((id,i)=>id===after[i]);
+      })();
+      const sameCourseOnly=sourceRows.length>0 && sourceRows.every(en=>Number(en.courseId)===courseId);
+      return {studentId,sourceRows,exact,sameCourseOnly,targetRows};
+    });
+    const plansToChange=selectedPlans.filter(x=>!x.exact);
+    if(!plansToChange.length){alert("ثبت‌نام همه هنرجویان انتخاب‌شده با همین دوره و شیفت‌ها از قبل برقرار است؛ تغییری لازم نبود.");return;}
+    const needsNewFee=plansToChange.some(x=>!x.sameCourseOnly || !x.sourceRows.length || applyFeeToExisting.checked);
+    if (!sessionMode && needsNewFee && (monthlyInput.value === "" || !Number.isFinite(monthlyFee) || monthlyFee < 0)) { error.textContent = "شهریه ماهانه دوره مقصد را وارد کنید."; monthlyInput.focus(); return; }
+    const bulkStartDay = Number(effectiveDate.split("/")[2]);
     const bulkMidMonth = bulkStartDay > 1;
-    if (!sessionMode && bulkMidMonth && newStudentIds.length>0 && (firstMonthInput.value==="" || !Number.isFinite(parseMoney(firstMonthInput.value)))) {
-      error.textContent = "تاریخ شروع کلاس هنرجو در میانه ماه است. لطفاً مبلغ توافق‌شده شهریه ماه اول را وارد کنید تا امکان ثبت‌نام فراهم شود.";
+    const needsFirstMonth=plansToChange.some(x=>!x.sameCourseOnly || !x.sourceRows.length);
+    if (!sessionMode && bulkMidMonth && needsFirstMonth && (firstMonthInput.value === "" || !Number.isFinite(parseMoney(firstMonthInput.value)) || parseMoney(firstMonthInput.value)<0)) {
+      error.textContent = "تاریخ مؤثر در میانه ماه است. مبلغ توافق‌شده شهریه ماه اول را وارد کنید.";
       firstMonthInput.focus(); return;
     }
     let firstMonthFee = parseMoney(firstMonthInput.value);
-    if (!sessionMode) firstMonthFee = bulkMidMonth ? parseMoney(firstMonthInput.value) : monthlyFee;
-    if (!sessionMode && (!Number.isFinite(firstMonthFee) || firstMonthFee < 0)) { error.textContent = "مبلغ شهریه ماه اول معتبر نیست."; firstMonthInput.focus(); return; }
-    if (sessionMode && hasFeeTargets && (sessionFeeInput.value === "" || !Number.isFinite(sessionFee) || sessionFee <= 0)) { error.textContent = "مبلغ هر جلسه را وارد کنید."; sessionFeeInput.focus(); return; }
-    const confirmText = `ثبت گروهی برای ${toPersianDigits(selectedStudentIds.length)} هنرجو و ${toPersianDigits(chosenShifts.length)} شیفت انجام شود؟`;
+    if (!sessionMode && needsFirstMonth) firstMonthFee = bulkMidMonth ? parseMoney(firstMonthInput.value) : monthlyFee;
+    if (!sessionMode && needsFirstMonth && (!Number.isFinite(firstMonthFee) || firstMonthFee < 0)) { error.textContent = "مبلغ شهریه ماه اول معتبر نیست."; firstMonthInput.focus(); return; }
+    if (sessionMode && needsNewFee && (sessionFeeInput.value === "" || !Number.isFinite(sessionFee) || sessionFee <= 0)) { error.textContent = "مبلغ هر جلسه را وارد کنید."; sessionFeeInput.focus(); return; }
+    const confirmText = `برای ${toPersianDigits(plansToChange.length)} هنرجو، ثبت‌نام جدید در «${targetCourse.name}» از ${effectiveDate} ایجاد و ثبت‌نام‌های فعال قبلی تا ${previousDay} بسته شوند؟
+سوابق حضور و غیاب، صورتحساب‌ها و پرداخت‌های قبلی حفظ می‌شوند.`;
     if (!confirm(confirmText)) return;
     const timestamp = new Date().toISOString();
-    let created = 0, updated = 0, skipped = 0;
-    for (const studentId of selectedStudentIds) {
+    let created = 0, transferred = 0, skipped = 0;
+    for (const plan of selectedPlans) {
+      const {studentId,sourceRows,exact,sameCourseOnly}=plan;
+      if(exact){skipped++;continue;}
       const student = students.find(s => Number(s.id) === Number(studentId));
       if (!student) { skipped++; continue; }
-      const existingRows = activeEnrollmentsFor(studentId, courseId);
-      const existingIds = new Set(existingRows.flatMap(shiftIdsFor));
-      const missingShiftIds = selectedShiftIds.filter(id => !existingIds.has(Number(id)));
-      if (!missingShiftIds.length) { skipped++; continue; }
-      if (existingRows.length) {
-        const record = existingRows[0];
-        const merged = [...new Set([...shiftIdsFor(record), ...missingShiftIds])];
-        record.shiftIds = merged; record.shiftId = merged[0]; record.updatedAt = timestamp;
-        if (applyFeeToExisting.checked) {
-          record.feePeriod = sessionMode ? "session" : "monthly";
-          record.monthlyFee = sessionMode ? 0 : monthlyFee;
-          record.sessionFee = sessionMode ? sessionFee : null;
-        }
-        await AcademyDB.put("enrollments", record);
-        await logAction("افزودن گروهی شیفت به ثبت‌نام قبلی", `${student.code} · ${chosenShifts.filter(sh => missingShiftIds.includes(Number(sh.id))).map(shiftLabel).join("، ")}`);
-        updated++;
-      } else {
-        const record = {
-          studentId:Number(studentId), courseId, shiftIds:selectedShiftIds.map(Number), shiftId:Number(selectedShiftIds[0]),
-          monthlyFee:sessionMode?0:monthlyFee, firstMonthFee:sessionMode?0:firstMonthFee,
-          feePeriod:sessionMode?"session":"monthly", sessionFee:sessionMode?sessionFee:null,
-          startDate, notes:String(host.querySelector("#bulkNotes").value||"").trim(), status:"active",
-          createdAt:timestamp, updatedAt:timestamp, createdBy:currentUser?.username||""
-        };
-        await AcademyDB.add("enrollments", record);
-        await logAction("ثبت‌نام گروهی هنرجو در دوره", `${student.code} · ${chosenShifts.map(shiftLabel).join("، ")}`);
-        created++;
+      const preserveFee=sameCourseOnly && sourceRows.length>0 && !applyFeeToExisting.checked;
+      const feeSource=preserveFee ? sourceRows.slice().sort((a,b)=>String(b.updatedAt||b.createdAt||"").localeCompare(String(a.updatedAt||a.createdAt||"")))[0] : null;
+      const newRecord={
+        studentId:Number(studentId),courseId,shiftIds:selectedShiftIds.map(Number),shiftId:Number(selectedShiftIds[0]),
+        monthlyFee:preserveFee?Number(feeSource.monthlyFee||0):(sessionMode?0:monthlyFee),
+        firstMonthFee:sameCourseOnly?(preserveFee?Number(feeSource.monthlyFee??feeSource.firstMonthFee??0):(sessionMode?0:monthlyFee)):(sessionMode?0:firstMonthFee),
+        feePeriod:preserveFee?(feeSource.feePeriod||"monthly"):(sessionMode?"session":"monthly"),
+        sessionFee:preserveFee?(feeSource.sessionFee??null):(sessionMode?sessionFee:null),
+        startDate:effectiveDate,notes:String(host.querySelector("#bulkNotes").value||"").trim(),status:"active",
+        createdAt:timestamp,updatedAt:timestamp,createdBy:currentUser?.username||"",
+        previousEnrollmentIds:sourceRows.map(en=>Number(en.id)),transitionReason:sourceRows.length?"انتقال گروهی ثبت‌نام":"ثبت‌نام گروهی"
+      };
+      // Same-course venue/shift changes do not create a duplicate monthly invoice in the month
+      // already covered by the prior enrollment. A new course starts its own billing period.
+      if(sameCourseOnly && newRecord.feePeriod!=="session") newRecord.billingStartDate=`${shiftJalaliMonth(jalaliDateMonth(effectiveDate),1)}/01`;
+      const newId=await AcademyDB.add("enrollments",newRecord);
+      for(const old of sourceRows){
+        await AcademyDB.put("enrollments",{...old,status:"ended",endDate:previousDay,endReason:"انتقال گروهی ثبت‌نام",successorEnrollmentId:Number(newId),updatedAt:timestamp});
       }
+      await logAction(sourceRows.length?"انتقال گروهی ثبت‌نام هنرجو":"ثبت‌نام گروهی هنرجو در دوره",`${student.code} · ${effectiveDate} · ${targetCourse.name} · ${chosenShifts.map(shiftLabel).join("، ")}`);
+      if(sourceRows.length)transferred++;else created++;
     }
-    alert(`عملیات ثبت گروهی انجام شد.\nثبت‌نام جدید: ${toPersianDigits(created)} نفر\nافزودن شیفت به ثبت‌نام قبلی: ${toPersianDigits(updated)} نفر\nبدون تغییر (قبلاً کامل ثبت شده): ${toPersianDigits(skipped)} نفر`);
+    alert(`عملیات گروهی انجام شد.
+ثبت‌نام جدید: ${toPersianDigits(created)} نفر
+انتقال از ثبت‌نام قبلی: ${toPersianDigits(transferred)} نفر
+بدون تغییر: ${toPersianDigits(skipped)} نفر
+سوابق مالی و حضور و غیاب قبلی حفظ شدند.`);
     currentPage = "settings"; settingsTab="students"; renderApp();
   });
   renderShiftChoices(); renderStudentOptions(); updateStudentSummary(); updateBulkBillingFields();
@@ -1677,6 +1790,8 @@ async function renderStudentProfile(host, studentId) {
     if(startMonth>currentProfileMonth) continue;
     let endMonth=(en.status==="ended"||en.status==="inactive")?jalaliDateMonth(en.endDate):null;
     if(en.status==="inactive"&&endMonth)endMonth=shiftJalaliMonth(endMonth,-1);
+    const courseEndMonth=jalaliDateMonth(courseById.get(Number(en.courseId))?.endDate);
+    if(courseEndMonth && (!endMonth || courseEndMonth<endMonth)) endMonth=courseEndMonth;
     let month=startMonth, guard=0;
     while(month<=currentProfileMonth && (!endMonth || month<=endMonth) && guard++<180){
       const exists=charges.some(c=>Number(c.enrollmentId)===Number(en.id)&&String(c.month)===month);
@@ -1728,7 +1843,7 @@ async function renderStudentProfile(host, studentId) {
   const attendanceLabels={present:"حاضر",late:"تأخیر",absent:"غایب",excused:"غیبت موجه",makeup:"جبرانی",unmarked:"ثبت‌نشده"};
   const enrollmentForAttendance=a=>{
     const se=sessionById.get(Number(a.sessionId)), shId=Number(a.shiftId??se?.shiftId);
-    return studentEnrollments.find(en=>Number(en.id)===Number(a.enrollmentId))||studentEnrollments.find(en=>{
+    return studentEnrollments.find(en=>Number(en.id)===Number(a.enrollmentIdSnapshot??a.enrollmentId))||studentEnrollments.find(en=>{
       const ids=Array.isArray(en.shiftIds)&&en.shiftIds.length?en.shiftIds.map(Number):(en.shiftId!=null?[Number(en.shiftId)]:[]);
       return ids.includes(shId)&&(!en.startDate||String(a.date||se?.date||"")>=String(en.startDate));
     });
@@ -1752,11 +1867,12 @@ async function renderStudentProfile(host, studentId) {
       if(!date||date.slice(0,7)!==mkey)return false;
       if(cid==="all")return true;
       const sh=shiftById.get(Number(a.shiftId??se?.shiftId));
-      if(Number(sh?.courseId)!==Number(cid))return false;
+      const historicalCourseId=a.courseIdSnapshot??sh?.courseId;
+      if(Number(historicalCourseId)!==Number(cid))return false;
       const en=enrollmentForAttendance(a);return !en||Number(en.courseId)===Number(cid);
     }).sort((a,b)=>String(b.date||"").localeCompare(String(a.date||"")));
     if(!rows.length)return `<p class="empty-state">برای این دوره و ماه سابقه‌ای ثبت نشده است.</p>`;
-    return rows.map(a=>{const se=sessionById.get(Number(a.sessionId)),sh=shiftById.get(Number(a.shiftId??se?.shiftId)),co=courseById.get(Number(sh?.courseId)),st=a.status||a.type||"نامشخص";return `<article class="record-row"><strong>${escapeHtml(a.date||se?.date||"—")} · ${escapeHtml(attendanceLabels[st]||st)}</strong><small>${escapeHtml(co?.name||"دوره نامشخص")} · ${escapeHtml(sh?.name||"شیفت نامشخص")}</small></article>`;}).join("");
+    return rows.map(a=>{const se=sessionById.get(Number(a.sessionId)),sh=shiftById.get(Number(a.shiftId??se?.shiftId)),co=courseById.get(Number(sh?.courseId)),st=a.status||a.type||"نامشخص";const courseName=a.courseNameSnapshot||co?.name||"دوره نامشخص";const shiftName=a.shiftNameSnapshot||sh?.name||"شیفت نامشخص";const venueName=a.venueNameSnapshot||venueById.get(Number(sh?.venueId))?.name;return `<article class="record-row"><strong>${escapeHtml(a.date||se?.date||"—")} · ${escapeHtml(attendanceLabels[st]||st)}</strong><small>${escapeHtml(courseName)} · ${escapeHtml(venueName?venueName+" · ":"")}${escapeHtml(shiftName)}</small></article>`;}).join("");
   };
   const profileFeeTypes=[...new Set(studentEnrollments.map(en=>en.feePeriod==="session"?"شهریه جلسه‌ای":"شهریه ماهانه"))];
   host.innerHTML=`
@@ -1949,7 +2065,8 @@ async function renderStudentEnrollments(studentId, options = {}) {
   const hasPriorAdjustments = allPriorCharges.some(x=>Number(x.studentId)===Number(studentId)&&x.kind==="prior-balance-adjustment") || allPriorPayments.some(x=>Number(x.studentId)===Number(studentId)&&x.isCarryoverCredit&&/تعدیل|افزایش طلب انتقالی|کاهش طلب انتقالی/.test(String(x.method||"") + " " + String(x.description||"")));
   const initialPriorNotes = student.priorBalanceNotes || (existingPriorDebt ? String(existingPriorDebt.description || "").replace(/^بدهی( انتقالی)?( از دوره‌های قبل| دوره قبل)?:?\s*/, "") : existingPriorCredit ? String(existingPriorCredit.description || "").replace(/^طلب از دوره قبل:?\s*/, "") : "");
   const rows = enrollments.filter(e => Number(e.studentId) === Number(studentId)).sort((a,b) => String(b.createdAt||"").localeCompare(String(a.createdAt||"")));
-  const activeCourses = courses.filter(c => !c.deletedAt && c.status !== "ended" && c.status !== "inactive");
+  const todayForCourses=jalaliKey();
+  const activeCourses = courses.filter(c => !c.deletedAt && c.status === "active" && (!parseJalaliKey(c.endDate) || parseJalaliKey(c.endDate)>=todayForCourses));
   const activeShifts = shifts.filter(sh => !sh.deletedAt && sh.status !== "inactive");
   const courseOptions = activeCourses.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("");
   const daysMap = {sat:"شنبه",sun:"یکشنبه",mon:"دوشنبه",tue:"سه‌شنبه",wed:"چهارشنبه",thu:"پنجشنبه",fri:"جمعه"};
@@ -1978,6 +2095,7 @@ async function renderStudentEnrollments(studentId, options = {}) {
         <div class="form-grid">
           <label class="field"><span>دوره</span><select name="courseId" required><option value="">انتخاب دوره</option>${courseOptions}</select></label>
           <label class="field"><span>تاریخ شروع کلاس‌ها</span><input name="startDate" required maxlength="10" placeholder="مثلاً ۱۴۰۵/۰۹/۱۷"></label>
+          <label class="field" id="effectiveDateField" hidden><span>تاریخ مؤثر تغییر ثبت‌نام</span><input name="effectiveDate" maxlength="10" placeholder="مثلاً ۱۴۰۵/۱۰/۰۱"><small class="muted-note">سوابق قبلی تا روز قبل از این تاریخ حفظ می‌شوند.</small></label>
           <label class="field" id="monthlyFeeField"><span>شهریه ماهانه دوره برای این هنرجو (تومان)</span><input name="monthlyFee" type="text" inputmode="numeric" data-money-input min="0" required placeholder="شهریه مجموع همه شیفت‌ها"></label>
           <label class="field" id="firstMonthFeeField" hidden><span>شهریه توافقی ماه اول (برای شروع وسط ماه الزامی)</span><input name="firstMonthFee" type="text" inputmode="numeric" data-money-input min="0" disabled placeholder="مبلغ توافق‌شده ماه اول را وارد کنید"></label>
         </div>
@@ -2023,7 +2141,7 @@ async function renderStudentEnrollments(studentId, options = {}) {
   const shiftRows = host.querySelector("#enrollmentShiftRows");
   let selectedShiftIds = options.preselectShiftId ? [Number(options.preselectShiftId)] : [];
   let originalStartDate = null;
-  const initialActiveEnrollment = !options.attendanceReturn ? rows.filter(en => isEnrollmentActive(en)).sort((a,b)=>String(b.updatedAt||b.createdAt||"").localeCompare(String(a.updatedAt||a.createdAt||"")))[0] : null;
+  const initialActiveEnrollment = !options.attendanceReturn ? rows.filter(en => isEnrollmentActive(en) && activeCourses.some(c=>Number(c.id)===Number(en.courseId))).sort((a,b)=>String(b.updatedAt||b.createdAt||"").localeCompare(String(a.updatedAt||a.createdAt||"")))[0] : null;
   const sessionFeeToggle = form.elements.feePeriod;
   const priorTypeSelect=form.querySelector("#priorBalanceType");
   if(priorTypeSelect){
@@ -2042,6 +2160,8 @@ async function renderStudentEnrollments(studentId, options = {}) {
     sessionFeeToggle.checked=initialActiveEnrollment.feePeriod==="session";
     form.elements.sessionFee.value=formatMoneyInput(initialActiveEnrollment.sessionFee??"");
     originalStartDate=initialActiveEnrollment.startDate||null;
+    form.elements.effectiveDate.value=jalaliKey();
+    host.querySelector("#effectiveDateField").hidden=false;
     host.querySelector("#enrollmentFormTitle").textContent="ویرایش شیفت‌ها و ثبت‌نام هنرجو";
     host.querySelector("#enrollmentSubmit").textContent="ذخیره تغییرات شیفت و ثبت‌نام";
     updateBillingFields();
@@ -2070,7 +2190,9 @@ async function renderStudentEnrollments(studentId, options = {}) {
     sessionField.hidden = !sessionMode;
     form.elements.sessionFee.disabled = !sessionMode;
     form.elements.sessionFee.required = sessionMode;
-    const showFirstMonth = !sessionMode && !!courseSelect.value && isMidMonthDate(form.elements.startDate.value);
+    let billingDate = form.elements.recordId.value ? form.elements.effectiveDate.value : form.elements.startDate.value;
+    if(form.elements.recordId.value){const current=rows.find(en=>Number(en.id)===Number(form.elements.recordId.value));if(current&&Number(current.courseId)===Number(courseSelect.value)&&!sessionMode){const key=parseJalaliKey(billingDate);if(key)billingDate=`${shiftJalaliMonth(jalaliDateMonth(key),1)}/01`;}}
+    const showFirstMonth = !sessionMode && !!courseSelect.value && isMidMonthDate(billingDate);
     firstMonthField.hidden = !showFirstMonth;
     form.elements.firstMonthFee.disabled = !showFirstMonth;
     form.elements.firstMonthFee.required = showFirstMonth;
@@ -2079,6 +2201,8 @@ async function renderStudentEnrollments(studentId, options = {}) {
   sessionFeeToggle.addEventListener("change", updateBillingFields);
   form.elements.startDate.addEventListener("input", updateBillingFields);
   form.elements.startDate.addEventListener("change", updateBillingFields);
+  form.elements.effectiveDate.addEventListener("input", updateBillingFields);
+  form.elements.effectiveDate.addEventListener("change", updateBillingFields);
   updateBillingFields();
 
   function availableForCourse(courseId) {
@@ -2120,6 +2244,7 @@ async function renderStudentEnrollments(studentId, options = {}) {
     const course = activeCourses.find(c => Number(c.id) === Number(courseSelect.value));
     form.elements.monthlyFee.value = formatMoneyInput(course ? (course.monthlyFee ?? course.fee ?? "") : "");
     form.elements.startDate.value=course?.startDate || jalaliKey();
+    if(form.elements.recordId.value){const today=jalaliKey(),courseStart=parseJalaliKey(course?.startDate);form.elements.effectiveDate.value=courseStart&&courseStart>today?courseStart:today;}
     form.elements.firstMonthFee.value="";
     updateBillingFields();
     renderShiftChoices();
@@ -2129,7 +2254,7 @@ async function renderStudentEnrollments(studentId, options = {}) {
   if (courseSelect.value) renderShiftChoices();
 
   function resetEnrollmentForm() {
-    form.reset(); form.elements.recordId.value=""; form.elements.startDate.value=jalaliKey(); selectedShiftIds=[]; originalStartDate=null; updateBillingFields();
+    form.reset(); form.elements.recordId.value=""; form.elements.startDate.value=jalaliKey(); form.elements.effectiveDate.value=""; host.querySelector("#effectiveDateField").hidden=true; selectedShiftIds=[]; originalStartDate=null; updateBillingFields();
     shiftRows.innerHTML='<p class="muted-note">ابتدا دوره را انتخاب کنید.</p>';
     host.querySelector("#enrollmentFormTitle").textContent="ثبت‌نام در دوره";
     host.querySelector("#enrollmentSubmit").textContent="＋ ثبت‌نام هنرجو";
@@ -2148,8 +2273,10 @@ async function renderStudentEnrollments(studentId, options = {}) {
       const course = courses.find(c => Number(c.id) === Number(en.courseId));
       const ids = recordShiftIds(en);
       const shiftNames = sortShiftsByAge(ids.map(id => shifts.find(sh => Number(sh.id) === id)).filter(Boolean)).map(shiftLabel);
-      const active = isEnrollmentActive(en);
-      return `<article class="record-row"><strong>${escapeHtml(course?.name || "دوره نامشخص")}</strong><small>${en.status==="inactive"?"غیرفعال":active?"فعال":"پایان‌یافته"} · ${en.feePeriod==="session"?`شهریه جلسه‌ای: ${moneyLabel(en.sessionFee||0)}`:`شهریه ماهانه: ${moneyLabel(en.monthlyFee)} · ماه اول: ${moneyLabel(en.firstMonthFee ?? en.monthlyFee)}`} · تاریخ شروع کلاس‌ها: ${escapeHtml(en.startDate || "ثبت نشده")}</small><small>شیفت‌ها: ${escapeHtml(shiftNames.join(" | ") || "شیفت نامشخص")}</small>${en.notes?`<small>توضیحات: ${escapeHtml(en.notes)}</small>`:""}<div class="record-actions">${active?`<button class="text-action danger-action" data-end-enrollment="${en.id}">غیرفعال‌کردن شیفت</button>`:""}</div></article>`;
+      const coursePeriod=courseLifecycleLabel(course);
+      const active = isEnrollmentActive(en) && coursePeriod==="فعال";
+      const enrollmentLabel=en.status==="inactive"?"غیرفعال":!isEnrollmentActive(en)?"پایان‌یافته":coursePeriod;
+      return `<article class="record-row"><strong>${escapeHtml(course?.name || "دوره نامشخص")}</strong><small>${escapeHtml(enrollmentLabel)} · ${en.feePeriod==="session"?`شهریه جلسه‌ای: ${moneyLabel(en.sessionFee||0)}`:`شهریه ماهانه: ${moneyLabel(en.monthlyFee)} · ماه اول: ${moneyLabel(en.firstMonthFee ?? en.monthlyFee)}`} · تاریخ شروع کلاس‌ها: ${escapeHtml(en.startDate || "ثبت نشده")}</small><small>شیفت‌ها: ${escapeHtml(shiftNames.join(" | ") || "شیفت نامشخص")}</small>${en.notes?`<small>توضیحات: ${escapeHtml(en.notes)}</small>`:""}<div class="record-actions">${active?`<button class="text-action danger-action" data-end-enrollment="${en.id}">غیرفعال‌کردن شیفت</button>`:""}</div></article>`;
     }).join("");
     box.querySelectorAll("[data-end-enrollment]").forEach(btn => btn.addEventListener("click", async () => {
       const en = rows.find(x => Number(x.id) === Number(btn.dataset.endEnrollment)); if (!en) return;
@@ -2175,17 +2302,29 @@ async function renderStudentEnrollments(studentId, options = {}) {
     if (!sessionMode && (!Number.isFinite(monthlyFee) || monthlyFee < 0 || fd.get("monthlyFee") === "")) { host.querySelector("#enrollmentError").textContent="شهریه ماهانه دوره را وارد کنید."; return; }
     const normalizedStartDate = parseJalaliKey(fd.get("startDate"));
     if (!normalizedStartDate) { host.querySelector("#enrollmentError").textContent="تاریخ شروع کلاس‌ها را به شکل سال/ماه/روز شمسی وارد کنید."; return; }
-    const midMonthStart = isMidMonthDate(normalizedStartDate);
+    const transferEffectiveDate = id ? (parseJalaliKey(fd.get("effectiveDate")) || jalaliKey()) : normalizedStartDate;
+    const targetCourse=activeCourses.find(c=>Number(c.id)===courseId);
+    const courseStart=parseJalaliKey(targetCourse?.startDate), courseEnd=parseJalaliKey(targetCourse?.endDate);
+    if(courseStart && transferEffectiveDate<courseStart){host.querySelector("#enrollmentError").textContent=`تاریخ مؤثر نمی‌تواند قبل از شروع دوره مقصد (${targetCourse.startDate}) باشد.`;return;}
+    if(courseEnd && transferEffectiveDate>courseEnd){host.querySelector("#enrollmentError").textContent=`تاریخ مؤثر بعد از پایان دوره مقصد (${targetCourse.endDate}) است؛ دوره دیگری انتخاب کنید.`;return;}
+    const editingEnrollment= id ? rows.find(en=>Number(en.id)===id) : null;
+    const sameCourseTransfer=!!(editingEnrollment&&Number(editingEnrollment.courseId)===Number(courseId));
+    const billingEffectiveDate=sameCourseTransfer?`${shiftJalaliMonth(jalaliDateMonth(transferEffectiveDate),1)}/01`:transferEffectiveDate;
+    const midMonthStart = isMidMonthDate(billingEffectiveDate);
     if(!sessionMode && midMonthStart && (fd.get("firstMonthFee")==null || String(fd.get("firstMonthFee")).trim()==="")){
       host.querySelector("#enrollmentError").textContent="تاریخ شروع کلاس هنرجو در میانه ماه است. لطفاً مبلغ توافق‌شده شهریه ماه اول را وارد کنید تا امکان ثبت‌نام فراهم شود.";
       form.elements.firstMonthFee.focus(); return;
     }
-    if(!sessionMode) firstMonthFee=midMonthStart?parseMoney(fd.get("firstMonthFee")):monthlyFee;
+    if(!sessionMode) firstMonthFee=sameCourseTransfer?monthlyFee:(midMonthStart?parseMoney(fd.get("firstMonthFee")):monthlyFee);
     if(!sessionMode && (!Number.isFinite(firstMonthFee)||firstMonthFee<0)){host.querySelector("#enrollmentError").textContent="مبلغ شهریه ماه اول معتبر نیست.";return;}
     if(sessionMode) firstMonthFee=0;
     const sessionFee=parseMoney(fd.get("sessionFee"));
     if(sessionMode&&(!Number.isFinite(sessionFee)||sessionFee<=0||fd.get("sessionFee")==="")){host.querySelector("#enrollmentError").textContent="مبلغ شهریه هر جلسه را وارد کنید.";return;}
-    const conflicts = rows.filter(en => en.id !== id && isEnrollmentActive(en)).flatMap(recordShiftIds);
+    const transferWillClose = new Set();
+    if(editingEnrollment && Number(editingEnrollment.courseId)!==Number(courseId)) {
+      rows.filter(en=>isEnrollmentActive(en)&&(!en.endDate||String(en.endDate)>=transferEffectiveDate)).forEach(en=>transferWillClose.add(Number(en.id)));
+    } else if(editingEnrollment) transferWillClose.add(Number(editingEnrollment.id));
+    const conflicts = rows.filter(en => !transferWillClose.has(Number(en.id)) && enrollmentActiveOnDate(en,transferEffectiveDate)).flatMap(recordShiftIds);
     const duplicateIds = chosenIds.filter(sid => conflicts.includes(sid));
     if (duplicateIds.length) {
       const duplicateLabels = duplicateIds.map(sid => shiftLabel(shifts.find(sh => Number(sh.id) === sid)));
@@ -2251,10 +2390,40 @@ async function renderStudentEnrollments(studentId, options = {}) {
       if(priorType!=="none") await AcademyDB.put("students",{...student,priorBalanceEntered:true,priorBalanceType:priorType,priorBalanceAmount:priorAmount,priorBalanceNotes:nextNotes,priorCreditPolicy:priorType==="credit"?nextPolicy:null,updatedAt:now});
     }
     const old = id ? rows.find(x => Number(x.id) === id) : null;
-    const record = { ...(old || {}), studentId:Number(studentId), courseId, shiftIds:chosenIds, shiftId:chosenIds[0], monthlyFee, firstMonthFee, feePeriod:sessionMode?"session":"monthly", sessionFee:sessionMode?sessionFee:null, startDate:normalizedStartDate, notes:String(fd.get("notes")||"").trim(), status:"active", updatedAt:now };
-    if (id) { await AcademyDB.put("enrollments", record); await logAction("ویرایش ثبت‌نام هنرجو در دوره", `${student.code} · ${chosenShifts.map(shiftLabel).join("، ")}`); }
-    else {
-      record.createdAt=now; record.createdBy=currentUser?.username || ""; await AcademyDB.add("enrollments", record); await logAction("ثبت‌نام هنرجو در دوره", `${student.code} · ${chosenShifts.map(shiftLabel).join("، ")}`);
+    const recordData = { studentId:Number(studentId), courseId, shiftIds:chosenIds, shiftId:chosenIds[0], monthlyFee, firstMonthFee, feePeriod:sessionMode?"session":"monthly", sessionFee:sessionMode?sessionFee:null, startDate:normalizedStartDate, notes:String(fd.get("notes")||"").trim(), status:"active", updatedAt:now };
+    if (id && old) {
+      const oldShiftIds=recordShiftIds(old).sort((a,b)=>a-b);
+      const nextShiftIds=[...chosenIds].sort((a,b)=>a-b);
+      const structureChanged=Number(old.courseId)!==Number(courseId) || oldShiftIds.length!==nextShiftIds.length || oldShiftIds.some((value,index)=>value!==nextShiftIds[index]);
+      if (structureChanged) {
+        const effectiveDate=parseJalaliKey(fd.get("effectiveDate")) || jalaliKey();
+        const oldStart=parseJalaliKey(old.startDate);
+        if (!oldStart || effectiveDate<=oldStart) { host.querySelector("#enrollmentError").textContent="تاریخ مؤثر تغییر باید بعد از تاریخ شروع ثبت‌نام قبلی باشد."; form.elements.effectiveDate.focus(); return; }
+        const priorEndDate=jalaliPreviousDay(effectiveDate);
+        if(!priorEndDate){host.querySelector("#enrollmentError").textContent="تاریخ مؤثر معتبر نیست.";return;}
+        // Create the successor first. When moving to another course, close every still-open
+        // enrollment so the student has only one active course; historical rows remain intact.
+        const successorStartDate=effectiveDate;
+        const successor={...recordData,startDate:successorStartDate,createdAt:now,createdBy:currentUser?.username||"",previousEnrollmentId:Number(old.id),transitionReason:"تغییر دوره/سالن/شیفت"};
+        // A shift-only move within the same course must not create a second monthly tuition
+        // charge for the month already covered by the prior enrollment.
+        if(Number(old.courseId)===Number(courseId) && !sessionMode){
+          successor.billingStartDate=`${shiftJalaliMonth(jalaliDateMonth(effectiveDate),1)}/01`;
+        }
+        const newId=await AcademyDB.add("enrollments",successor);
+        const rowsToClose=Number(old.courseId)!==Number(courseId)
+          ? rows.filter(en=>isEnrollmentActive(en)&&(!en.endDate||String(en.endDate)>=effectiveDate))
+          : [old];
+        for(const prior of rowsToClose) await AcademyDB.put("enrollments",{...prior,status:"ended",endDate:priorEndDate,endReason:Number(prior.id)===Number(old.id)?"انتقال ثبت‌نام":"بسته‌شدن با تغییر دوره",successorEnrollmentId:Number(newId),updatedAt:now});
+        await logAction("انتقال تاریخ‌دار ثبت‌نام هنرجو",`${student.code} · ${effectiveDate} · ${chosenShifts.map(shiftLabel).join("، ")} · بسته‌شدن ${rowsToClose.length} پرونده فعال`);
+      } else {
+        await AcademyDB.put("enrollments",{...old,...recordData});
+        await logAction("ویرایش اطلاعات مالی ثبت‌نام هنرجو",`${student.code} · ${chosenShifts.map(shiftLabel).join("، ")}`);
+      }
+    } else {
+      const record={...recordData,createdAt:now,createdBy:currentUser?.username||""};
+      await AcademyDB.add("enrollments", record);
+      await logAction("ثبت‌نام هنرجو در دوره", `${student.code} · ${chosenShifts.map(shiftLabel).join("، ")}`);
     }
     // Save carryover balance independently from enrollment creation. This fixes existing students
     // whose enrollment was already created and whose priorBalanceEntered flag was set to "none".
@@ -2275,7 +2444,14 @@ async function renderStudentEnrollments(studentId, options = {}) {
       if (!sess) { const sid = await AcademyDB.add("sessions", {shiftId:Number(pending.shiftId), date:pending.date, status:"active", createdAt:timestamp}); sess = await AcademyDB.get("sessions", sid); }
       const attendanceRows = await AcademyDB.getAll("attendance");
       const already = attendanceRows.find(x => Number(x.sessionId) === Number(sess.id) && Number(x.studentId) === Number(studentId));
-      if (!already) await AcademyDB.add("attendance", {sessionId:sess.id, shiftId:Number(pending.shiftId), date:pending.date, studentId:Number(studentId), type:"enrolled", status:"unmarked", createdAt:timestamp, updatedAt:timestamp});
+      if (!already) {
+        const latestEnrollments=await AcademyDB.getAll("enrollments");
+        const enrollment=latestEnrollments.filter(en=>Number(en.studentId)===Number(studentId)&&isEnrollmentActive(en)&&enrollmentShiftIds(en).includes(Number(pending.shiftId))).sort((a,b)=>Number(b.id)-Number(a.id))[0];
+        const shift=await AcademyDB.get("shifts",Number(pending.shiftId));
+        const course=shift?await AcademyDB.get("courses",Number(shift.courseId)):null;
+        const venue=shift?await AcademyDB.get("venues",Number(shift.venueId)):null;
+        await AcademyDB.add("attendance", {sessionId:sess.id, shiftId:Number(pending.shiftId), date:pending.date, studentId:Number(studentId), type:"enrolled", status:"unmarked", ...attendanceHistorySnapshot(enrollment,shift,course,venue), createdAt:timestamp, updatedAt:timestamp});
+      }
       await logAction("افزودن هنرجوی تازه‌ثبت‌نام‌شده به جلسه", `${student.code} · ${pending.date}`);
       pendingAttendanceEnrollment = null; currentPage="attendance"; renderApp(); return;
     }
@@ -2307,7 +2483,7 @@ async function renderAttendance(host) {
   if (selectedRosterShiftId && !activeShifts.some(sh => Number(sh.id) === Number(selectedRosterShiftId))) selectedRosterShiftId = null;
   const dayNames = WEEKDAY_NAMES;
   const labelFor = sh => `${shiftDayKeys(sh).map(d=>dayNames[d]||d).join("، ") || sh.name || "روز نامشخص"} · ${sh.startTime||""} تا ${sh.endTime||""}`;
-  const activeEnrollments = enrollments.filter(en => isEnrollmentActive(en));
+  const activeEnrollments = enrollments;
   const shiftIdsFor = en => Array.isArray(en.shiftIds) && en.shiftIds.length ? en.shiftIds.map(Number) : (en.shiftId != null ? [Number(en.shiftId)] : []);
   const rosterFor = (shiftId, attendanceDate=null) => {
     const shift=activeShifts.find(sh=>Number(sh.id)===Number(shiftId));
@@ -2357,18 +2533,32 @@ async function renderAttendance(host) {
     return found;
   };
   const saveAttendance = async (sess, data) => {
+    let targetEnrollment = null;
     if(data.studentId!=null){
-      const targetEnrollment=activeEnrollments.find(en=>Number(en.studentId)===Number(data.studentId)&&shiftIdsFor(en).includes(Number(selected.id))&&enrollmentAllowsAttendance(en,selected,selectedCourse,dateKey));
+      targetEnrollment=activeEnrollments.find(en=>Number(en.studentId)===Number(data.studentId)&&shiftIdsFor(en).includes(Number(selected.id))&&enrollmentAllowsAttendance(en,selected,selectedCourse,dateKey));
       if(!targetEnrollment){alert("این جلسه پیش از اولین شیفت مجاز هنرجو است و ثبت حضور و غیاب امکان‌پذیر نیست.");return;}
     }
     const rows=await AcademyDB.getAll("attendance");
     const found=rows.find(x=>Number(x.sessionId)===Number(sess.id) && ((data.studentId!=null && Number(x.studentId)===Number(data.studentId)) || (data.guestKey && x.guestKey===data.guestKey)));
-    const record={...(found||{}),...data,sessionId:sess.id,shiftId:selected.id,date:dateKey,updatedAt:new Date().toISOString()};
+    if(data.status==="unmarked" && found?.id!=null){
+      const existingCharges=await AcademyDB.getAll("financeCharges");
+      const linkedCharge=existingCharges.find(ch=>Number(ch.attendanceId)===Number(found.id));
+      if(linkedCharge){
+        const payments=await AcademyDB.getAll("payments");
+        if(payments.some(pay=>Number(pay.chargeId)===Number(linkedCharge.id))){
+          alert("برای این حضور، پرداختی ثبت شده است. ابتدا پرداخت مرتبط را بررسی یا اصلاح کنید؛ وضعیت حضور تغییر نکرد.");
+          return false;
+        }
+      }
+    }
+    const record={...(found||{}),...data,sessionId:sess.id,shiftId:selected.id,date:dateKey,
+      ...(!found || !found.courseNameSnapshot ? attendanceHistorySnapshot(targetEnrollment,selected,selectedCourse,selectedVenue) : {}),
+      updatedAt:new Date().toISOString()};
     let attendanceId=found?.id;
     if(found) await AcademyDB.put("attendance",record); else attendanceId=await AcademyDB.add("attendance",{...record,createdAt:new Date().toISOString()});
     if(record.studentId!=null && record.type!=="makeup"){
       const enrollments=await AcademyDB.getAll("enrollments");
-      const enrollment=enrollments.find(en=>Number(en.studentId)===Number(record.studentId)&&isEnrollmentActive(en)&&en.feePeriod==="session"&&shiftIdsFor(en).includes(Number(selected.id))&&enrollmentAllowsAttendance(en,selected,selectedCourse,dateKey));
+      const enrollment=enrollments.find(en=>Number(en.studentId)===Number(record.studentId)&&enrollmentActiveOnDate(en,dateKey)&&en.feePeriod==="session"&&shiftIdsFor(en).includes(Number(selected.id))&&enrollmentAllowsAttendance(en,selected,selectedCourse,dateKey));
       const charges=await AcademyDB.getAll("financeCharges");
       const existingCharge=charges.find(ch=>Number(ch.attendanceId)===Number(attendanceId));
       if(enrollment && (record.status==="present"||record.status==="late") && !existingCharge){
@@ -2376,34 +2566,66 @@ async function renderAttendance(host) {
         if(amount>0) await AcademyDB.add("financeCharges",{studentId:Number(record.studentId),enrollmentId:Number(enrollment.id),courseId:Number(enrollment.courseId),attendanceId:Number(attendanceId),date:dateKey,month:jalaliDateMonth(dateKey),amount,kind:"session",description:`شهریه جلسه حضور · ${dateKey}`,createdAt:new Date().toISOString(),createdBy:currentUser?.username||""});
       } else if(existingCharge && record.status!=="present" && record.status!=="late"){
         const payments=await AcademyDB.getAll("payments");
-        const paid=payments.some(pay=>Number(pay.chargeId)===Number(existingCharge.id));
-        if(!paid) await AcademyDB.delete("financeCharges",existingCharge.id);
+        const linkedPayments=payments.filter(pay=>Number(pay.chargeId)===Number(existingCharge.id));
+        if(linkedPayments.length){
+          if(record.status==="unmarked"){
+            alert("برای این حضور، پرداختی ثبت شده است. ابتدا پرداخت مرتبط را بررسی یا اصلاح کنید؛ وضعیت حضور فعلاً تغییر نکرد.");
+            return false;
+          }
+        } else {
+          await AcademyDB.delete("financeCharges",existingCharge.id);
+        }
       }
     }
+    return true;
   };
   const shiftPickerHtml = `<label class="field attendance-shift-dropdown"><span>۱- انتخاب شیفت</span><select id="attendanceShift" class="attendance-compact-select">${activeShifts.map(sh=>{const c=courses.find(x=>Number(x.id)===Number(sh.courseId));const count=rosterFor(sh.id,nearestShiftDate(sh,c,sessions,null)).length;const days=shiftDayKeys(sh).map(d=>dayNames[d]||d).join("، ")||"روز نامشخص";return `<option value="${sh.id}" ${Number(sh.id)===Number(selectedRosterShiftId)?"selected":""}>${escapeHtml(days)} ساعت ${toPersianDigits(sh.startTime||"--:--")} تا ${toPersianDigits(sh.endTime||"--:--")} ـ ${toPersianDigits(count)} نفر</option>`;}).join("")}</select></label>`;
-  const attendeesHtml = attendees.length ? `<div class="attendance-roster-filters"><button type="button" class="active" data-roster-filter="all">همه (${toPersianDigits(attendees.length)})</button><button type="button" data-roster-filter="present">حاضر</button><button type="button" data-roster-filter="absent">غایب</button><button type="button" data-roster-filter="excused">موجه</button></div><div class="roster-list">${attendees.map(a=>{
+  const attendeesHtml = attendees.length ? `<div class="attendance-roster-filters"><button type="button" class="active" data-roster-filter="all">همه (${toPersianDigits(attendees.length)})</button><button type="button" data-roster-filter="present">حاضر</button><button type="button" data-roster-filter="absent">غایب</button><button type="button" data-roster-filter="excused">موجه</button><button type="button" data-roster-filter="unmarked">ثبت‌نشده</button></div><div class="roster-list">${attendees.map(a=>{
     const key=a.studentId!=null?`s-${a.studentId}`:`g-${a.id||a.guestKey}`;
     const avatar=a.photoDataUrl&&String(a.photoDataUrl).startsWith("data:image/")?`<img src="${a.photoDataUrl}" alt="">`:`<span>${escapeHtml((a.name||"؟").trim().slice(0,1))}</span>`;
     return `<article class="roster-student attendance-student" data-roster-key="${escapeHtml(key)}" data-roster-status="${escapeHtml(a.status||"unmarked")}"><div class="attendance-avatar">${avatar}</div><div class="roster-student-main"><strong>${escapeHtml(a.name)}</strong><span class="attendance-status ${statusClass[a.status]||"unmarked"}">${statusLabel[a.status]||"ثبت‌نشده"}</span></div><span class="attendance-select-hint">برای انتخاب یا لغو انتخاب کلیک کنید</span></article>`;
   }).join("")}</div>` : `<p class="empty-state">هنوز هنرجویی در این جلسه وجود ندارد. می‌توانید هنرجو یا مهمان اضافه کنید.</p>`;
   const sessionControlsHtml = session?.status === "cancelled"
     ? `<div class="form-error">این جلسه لغو شده است و برای آن غیبت ثبت نمی‌شود.</div><button class="secondary-button" id="reopenSession">بازگشایی جلسه</button>`
-    : `<div class="form-actions attendance-actions"><button class="primary-button" id="markAllPresent">✓ حضور همه</button><button class="secondary-button" id="cancelThisSession">لغو این جلسه</button></div>
+    : `<div class="form-actions attendance-actions"><button class="secondary-button" id="cancelThisSession">لغو این جلسه</button></div><p class="muted-note attendance-bulk-help">برای ثبت گروهی، هنرجویان موردنظر را انتخاب کنید؛ سپس از نوار پایین وضعیت همه افراد انتخاب‌شده را یکجا ثبت کنید.</p>
        <div class="form-actions attendance-add-actions"><button class="secondary-button" id="addNewStudentAttendance">＋ ثبت هنرجوی جدید</button><button class="secondary-button" id="addGuestOrMakeupAttendance">＋ افزودن هنرجو (مهمان / جبرانی)</button></div>
        <p class="muted-note">هنرجوی جدید ابتدا باید در پرونده اصلی ثبت و سپس در دوره و شیفت موردنظر ثبت‌نام شود. برای مهمان یا جبرانی، هنرجو از فهرست پرونده‌های موجود انتخاب می‌شود.</p>${attendeesHtml}`;
   const selectedHtml = selected ? `<section class="panel"><label class="field"><span>۲- انتخاب تاریخ</span><select id="attendanceDate" class="date-session-select attendance-compact-select">${selectedDateOptions.map(opt=>`<option value="${escapeHtml(opt.key)}" ${opt.key===dateKey?"selected":""}>${escapeHtml(opt.label)}${opt.sessionStatus==="cancelled"?" · لغوشده":opt.sessionStatus==="active"?" · ثبت‌شده":""}</option>`).join("")}${selectedDateOptions.some(x=>x.key===dateKey)?"":`<option value="${escapeHtml(dateKey)}" selected>${formatAttendanceDateLabel(dateKey)}</option>`}</select></label>
     <div class="roster-heading"><div><h2>${escapeHtml(labelFor(selected))}</h2><p class="muted-note">${toPersianDigits(escapeHtml(dateKey))} · ${escapeHtml(selectedCourse?.name||"دوره نامشخص")} · ${escapeHtml(selectedVenue?.name||"سالن نامشخص")}</p></div><span class="roster-count">${toPersianDigits(attendees.length)} نفر</span></div>${hasNotStartedStudents?`<div class="form-error attendance-start-warning">این تاریخ پیش از اولین شیفت مجاز برای بعضی هنرجویان است؛ حضور و غیاب آن‌ها تا رسیدن اولین شیفت پس از تاریخ شروع کلاس‌ها فعال نمی‌شود.</div>`:""}${sessionControlsHtml}</section>`
     : `<section class="panel"><p class="empty-state">برای مشاهده فهرست و مدیریت جلسه، یکی از شیفت‌ها را انتخاب کنید.</p></section>`;
   host.innerHTML = `<div class="page-heading"><div><h2>حضور و غیاب</h2></div></div>
-    ${!activeShifts.length ? `<section class="panel"><p class="empty-state">هنوز شیفت فعالی ثبت نشده است. ابتدا از بخش دوره‌ها و شیفت‌ها، شیفت بسازید.</p><button class="secondary-button" id="goCourses">رفتن به مدیریت دوره‌ها و شیفت‌ها</button></section>` : `<section class="panel attendance-picker-panel">${shiftPickerHtml}</section>${selectedHtml}`}<div class="attendance-floating-actions" id="attendanceFloatingActions" hidden><strong id="attendanceFloatingName">هنرجو</strong><div><button type="button" data-floating-attendance="present">حاضر</button><button type="button" data-floating-attendance="absent">غایب</button><button type="button" data-floating-attendance="late">تأخیر</button><button type="button" data-floating-attendance="excused">موجه</button></div></div>`;
+    ${!activeShifts.length ? `<section class="panel"><p class="empty-state">هنوز شیفت فعالی ثبت نشده است. ابتدا از بخش دوره‌ها و شیفت‌ها، شیفت بسازید.</p><button class="secondary-button" id="goCourses">رفتن به مدیریت دوره‌ها و شیفت‌ها</button></section>` : `<section class="panel attendance-picker-panel">${shiftPickerHtml}</section>${selectedHtml}`}<div class="attendance-floating-actions" id="attendanceFloatingActions" hidden><strong id="attendanceFloatingName">هنرجو</strong><div><button type="button" data-floating-attendance="present">حاضر</button><button type="button" data-floating-attendance="absent">غایب</button><button type="button" data-floating-attendance="late">تأخیر</button><button type="button" data-floating-attendance="excused">موجه</button><button type="button" data-floating-attendance="unmarked">ثبت‌نشده</button></div></div>`;
   const selectedAttendanceKeys=new Set();
   const floatingAttendance=host.querySelector("#attendanceFloatingActions");
+  let activeRosterFilter="all";
+  const statusLabels={present:"حاضر",absent:"غایب",excused:"موجه",late:"تأخیر",makeup:"جبرانی",guest:"مهمان",unmarked:"ثبت‌نشده"};
+  const refreshAttendanceRoster=()=>{
+    const rows=[...host.querySelectorAll(".attendance-student")];
+    const counts={all:rows.length,present:0,absent:0,excused:0,late:0,unmarked:0};
+    rows.forEach(row=>{const status=row.dataset.rosterStatus||"unmarked";if(status in counts)counts[status]++;});
+    host.querySelectorAll("[data-roster-filter]").forEach(button=>{
+      const filter=button.dataset.rosterFilter;
+      const labels={all:"همه",present:"حاضر",absent:"غایب",excused:"موجه",late:"تأخیر",unmarked:"ثبت‌نشده"};
+      button.textContent=`${labels[filter]||filter} (${toPersianDigits(counts[filter]||0)})`;
+      button.classList.toggle("active",filter===activeRosterFilter);
+    });
+    rows.forEach(row=>{const status=row.dataset.rosterStatus||"unmarked";row.hidden=activeRosterFilter!=="all"&&(activeRosterFilter==="present"?!["present","late"].includes(status):status!==activeRosterFilter);});
+  };
+  const updateAttendanceRowStatus=(attendee,status)=>{
+    attendee.status=status;
+    const key=attendee.studentId!=null?`s-${attendee.studentId}`:`g-${attendee.id||attendee.guestKey}`;
+    const row=[...host.querySelectorAll(".attendance-student")].find(item=>item.dataset.rosterKey===key);
+    if(!row)return;
+    row.dataset.rosterStatus=status;
+    const badge=row.querySelector(".attendance-status");
+    if(badge){badge.className=`attendance-status ${statusClass[status]||"unmarked"}`;badge.textContent=statusLabels[status]||"ثبت‌نشده";}
+  };
   const updateBulkSelection=()=>{
     host.querySelectorAll(".attendance-student").forEach(row=>row.classList.toggle("selected-for-attendance",selectedAttendanceKeys.has(row.dataset.rosterKey)));
     host.querySelector("#attendanceFloatingName").textContent=selectedAttendanceKeys.size?`${toPersianDigits(selectedAttendanceKeys.size)} نفر انتخاب شده`:"انتخاب هنرجویان";
     floatingAttendance.hidden=selectedAttendanceKeys.size===0;
   };
+  refreshAttendanceRoster();
   host.querySelectorAll(".attendance-student").forEach(row=>row.addEventListener("click",()=>{
     const key=row.dataset.rosterKey;
     if(selectedAttendanceKeys.has(key)) selectedAttendanceKeys.delete(key); else selectedAttendanceKeys.add(key);
@@ -2411,13 +2633,23 @@ async function renderAttendance(host) {
   }));
   floatingAttendance.querySelectorAll("[data-floating-attendance]").forEach(btn=>btn.addEventListener("click",async()=>{
     if(!selectedAttendanceKeys.size)return;
-    const keepScroll=window.scrollY;const sess=await persistSession("active");
-    for(const key of selectedAttendanceKeys){
-      const attendee=attendees.find(x=>(x.studentId!=null?`s-${x.studentId}`:`g-${x.id||x.guestKey}`)===key);
-      if(!attendee)continue;
-      await saveAttendance(sess,{...(attendee.studentId!=null?{studentId:attendee.studentId}:{guestKey:attendee.guestKey||`guest-${attendee.id}`,guestName:attendee.name,guestPhone:attendee.phone}),type:attendee.type||"enrolled",status:btn.dataset.floatingAttendance});
-    }
-    renderApp(keepScroll);
+    btn.disabled=true;
+    const nextStatus=btn.dataset.floatingAttendance;
+    try{
+      const sess=await persistSession("active");
+      for(const key of [...selectedAttendanceKeys]){
+        const attendee=attendees.find(x=>(x.studentId!=null?`s-${x.studentId}`:`g-${x.id||x.guestKey}`)===key);
+        if(!attendee)continue;
+        const saved=await saveAttendance(sess,{...(attendee.studentId!=null?{studentId:attendee.studentId}:{guestKey:attendee.guestKey||`guest-${attendee.id}`,guestName:attendee.name,guestPhone:attendee.phone}),type:attendee.type||"enrolled",status:nextStatus});
+        if(saved!==false) updateAttendanceRowStatus(attendee,nextStatus);
+      }
+      selectedAttendanceKeys.clear();
+      refreshAttendanceRoster();
+      updateBulkSelection();
+    }catch(error){
+      console.error("Attendance save failed:",error);
+      alert("ثبت حضور و غیاب کامل نشد. لطفاً دوباره تلاش کنید.");
+    }finally{btn.disabled=false;}
   }));
 
   if (!activeShifts.length) host.querySelector("#goCourses")?.addEventListener("click",()=>{currentPage="settings";settingsTab="courses";renderApp();});
@@ -2441,21 +2673,12 @@ async function renderAttendance(host) {
     if(!value||!allowed){alert("لطفاً یکی از تاریخ‌های برنامه‌ریزی‌شده همین شیفت را انتخاب کنید.");e.target.value=dateKey;return;}
     selectedAttendanceDate=value;renderApp();
   });
-  host.querySelector("#markAllPresent")?.addEventListener("click",async()=>{
-    if(!confirm("همه هنرجویان این شیفت برای این تاریخ حاضر ثبت شوند؟"))return;
-    const sess=await persistSession("active");
-    for(const attendee of attendees) {
-      if(attendee.studentId!=null) await saveAttendance(sess,{studentId:attendee.studentId,type:attendee.type||"enrolled",status:"present",...(attendee.sourceShiftId?{sourceShiftId:attendee.sourceShiftId}:{})});
-      else await saveAttendance(sess,{guestKey:attendee.guestKey||`guest-${attendee.id}`,guestName:attendee.name,guestPhone:attendee.phone||"",type:"guest",status:"present"});
-    }
-    renderApp();
-  });
   host.querySelector("#cancelThisSession")?.addEventListener("click",async()=>{
     if(!confirm("جلسه لغو شود؟ با این کار برای هنرجویان غیبت ثبت نمی‌شود."))return;
     await persistSession("cancelled"); renderApp();
   });
   host.querySelector("#reopenSession")?.addEventListener("click",async()=>{if(!confirm("جلسه دوباره فعال شود؟"))return;await persistSession("active");renderApp();});
-  host.querySelectorAll("[data-roster-filter]").forEach(btn=>btn.addEventListener("click",()=>{const filter=btn.dataset.rosterFilter;host.querySelectorAll("[data-roster-filter]").forEach(x=>x.classList.toggle("active",x===btn));host.querySelectorAll(".attendance-student").forEach(row=>{const status=row.dataset.rosterStatus;row.hidden=filter!=="all"&&(filter==="present"?!["present","late"].includes(status):status!==filter);});}));
+  host.querySelectorAll("[data-roster-filter]").forEach(btn=>btn.addEventListener("click",()=>{activeRosterFilter=btn.dataset.rosterFilter;refreshAttendanceRoster();}));
   host.querySelector("#addNewStudentAttendance")?.addEventListener("click",async()=>{
     if (!selected) return;
     if (!confirm("برای افزودن هنرجوی جدید، ابتدا باید پرونده کامل او ثبت شود و سپس در دوره و شیفت موردنظر ثبت‌نام شود. اکنون به فرم ثبت‌نام اولیه می‌روید. ادامه می‌دهید؟")) return;
@@ -2719,7 +2942,7 @@ async function renderFinance(host) {
     const paid=paymentByCharge.get(Number(c.id))||0;
     const remain=Math.max(0,Number(c.amount||0)-paid);
     const course=courseById.get(Number(c.courseId));
-    return `<article class="record-row finance-record"><strong>${escapeHtml(financeStudentName(student))} · ${escapeHtml(student?.code||"")}</strong><small>${escapeHtml(course?.name||"دوره نامشخص")} · مبلغ صورتحساب: ${moneyLabel(c.amount)} · پرداخت‌شده: ${moneyLabel(paid)} · مانده: <b>${moneyLabel(remain)}</b></small>${c.kind==="first-month"?'<small>شهریه توافقی ماه اول</small>':""}</article>`;
+    return `<article class="record-row finance-record"><strong>${escapeHtml(financeStudentName(student))} · ${escapeHtml(student?.code||"")}</strong><small>${escapeHtml(course?.name||"دوره نامشخص")} · مبلغ صورتحساب: ${moneyLabel(c.amount)} · پرداخت‌شده: ${moneyLabel(paid)} · مانده: <b>${moneyLabel(remain)}</b></small>${c.kind==="first-month"?'<small>شهریه توافقی ماه اول</small>':""}<div class="record-actions"><button type="button" class="text-action" data-edit-charge="${c.id}">ویرایش صورتحساب</button><button type="button" class="text-action danger-action" data-delete-charge="${c.id}">حذف صورتحساب</button></div></article>`;
   }).join("") : `<p class="empty-state">برای این ماه هنوز صورتحسابی ثبت نشده است. با دکمه «ایجاد صورتحساب ماه» صورتحساب ثبت‌نام‌های واجد شرایط ساخته می‌شود.</p>`;
   const cashPaymentHtml = monthPayments.map(p=>{
     const student=studentById.get(Number(p.studentId));
@@ -2728,7 +2951,7 @@ async function renderFinance(host) {
   }).join("");
   const adjustmentHtml=[...monthAdjustmentPayments.map(p=>{const st=studentById.get(Number(p.studentId));return `<article class="record-row"><strong>اصلاح مالی · ${escapeHtml(financeStudentName(st))} · ${moneyLabel(p.amount)}</strong><small>${escapeHtml(p.date||"")} · ${escapeHtml(p.method||"تعدیل مانده انتقالی")}</small><small>${escapeHtml(p.description||"")}</small></article>`;}),...monthAdjustmentCharges.map(c=>{const st=studentById.get(Number(c.studentId));return `<article class="record-row"><strong>اصلاح مالی · ${escapeHtml(financeStudentName(st))} · ${moneyLabel(c.amount)}</strong><small>${escapeHtml(c.date||"")} · افزایش بدهی انتقالی</small><small>${escapeHtml(c.description||"")}</small></article>`;})].join("");
   const paymentHtml = cashPaymentHtml + adjustmentHtml || `<p class="empty-state">در این ماه پرداختی یا اصلاح مالی ثبت نشده است.</p>`;
-  const manualExpenseHtml = monthExpenses.map(x=>`<article class="record-row"><strong>${escapeHtml(x.title||x.category)} · ${moneyLabel(x.amount)}</strong><small>${escapeHtml(x.date||"")} · ${escapeHtml(x.category||"سایر")} ${x.payee?`· ${escapeHtml(x.payee)}`:""}</small>${x.notes?`<small>${escapeHtml(x.notes)}</small>`:""}</article>`).join("");
+  const manualExpenseHtml = monthExpenses.map(x=>`<article class="record-row"><strong>${escapeHtml(x.title||x.category)} · ${moneyLabel(x.amount)}</strong><small>${escapeHtml(x.date||"")} · ${escapeHtml(x.category||"سایر")} ${x.payee?`· ${escapeHtml(x.payee)}`:""}</small>${x.notes?`<small>${escapeHtml(x.notes)}</small>`:""}<div class="record-actions"><button type="button" class="text-action" data-edit-expense="${x.id}">ویرایش</button><button type="button" class="text-action danger-action" data-delete-expense="${x.id}">حذف</button></div></article>`).join("");
   const rentExpenseHtml = [...monthlyRentByVenue.entries()].map(([venueId,amount])=>{const venue=venues.find(v=>Number(v.id)===venueId);const details=[...(monthlyRentShiftDetails.get(venueId)||new Map()).values()];const detailHtml=details.length?`<div class="record-list">${details.map(d=>`<div class="record-row"><strong>${escapeHtml(d.name)}</strong><small>${toPersianDigits(d.count)} شیفت${venue?.rentPeriod==="perShift"?` × ${moneyLabel(venue?.rent||0)} = ${moneyLabel(d.amount)}`:" · محاسبه هزینه طبق اجاره ماهانه سالن"}</small></div>`).join("")}</div>`:"";return `<article class="record-row calculated-rent-row"><strong>اجاره سالن ${escapeHtml(venue?.name||"")} · ${moneyLabel(amount)}</strong><small>${venue?.rentPeriod==="perShift"?`جزئیات ${escapeHtml(jalaliMonthLabel(selectedMonth))} بر اساس شیفت‌های برنامه‌ریزی‌شده`:"اجاره ماهانه قدیمی؛ مبلغ قبلی بدون تغییر حفظ شده است."}</small>${detailHtml}<small><strong>جمع هزینه این سالن: ${moneyLabel(amount)}</strong></small></article>`;}).join("");
   const expenseHtml = manualExpenseHtml + rentExpenseHtml || `<p class="empty-state">هزینه‌ای برای این ماه ثبت نشده است.</p>`;
 
@@ -2917,6 +3140,19 @@ async function renderFinance(host) {
     if(!confirm(`پرداخت ${moneyLabel(payment.amount)} مربوط به هنرجو حذف شود؟ با حذف آن، مانده بدهی و سوابق مالی دوباره محاسبه می‌شوند.`))return;
     await AcademyDB.delete("payments",payment.id); await syncFirstPaymentCredits(payment.studentId); await logAction("حذف پرداخت شهریه",`${payment.id} · ${moneyLabel(payment.amount)} · ${payment.method||""}`); renderFinance(host);
   }));
+  host.querySelectorAll("[data-edit-charge]").forEach(btn=>btn.addEventListener("click",async()=>{
+    const charge=await AcademyDB.get("financeCharges",Number(btn.dataset.editCharge));if(!charge)return;
+    const relatedPayments=(await AcademyDB.getAll("payments")).filter(p=>Number(p.chargeId)===Number(charge.id));
+    const paid=relatedPayments.reduce((n,p)=>n+Number(p.amount||0),0);
+    const modal=document.createElement("div");modal.className="attendance-modal-backdrop";
+    modal.innerHTML=`<section class="attendance-modal" role="dialog" aria-modal="true" aria-label="ویرایش صورتحساب"><div class="attendance-modal-head"><h3>ویرایش صورتحساب</h3><button type="button" class="icon-button" data-close>×</button></div><form id="editChargeForm"><label class="field"><span>مبلغ (تومان)</span><input name="amount" data-money-input inputmode="numeric" required value="${escapeHtml(String(charge.amount||0))}"></label><label class="field"><span>ماه صورتحساب</span><input name="month" required maxlength="7" value="${escapeHtml(charge.month||jalaliMonthKey())}" placeholder="۱۴۰۵/۰۹"></label><label class="field"><span>توضیحات</span><input name="description" maxlength="250" value="${escapeHtml(charge.description||"")}"></label><p class="muted-note">پرداخت‌های مرتبط: ${moneyLabel(paid)}. مبلغ جدید نباید کمتر از پرداخت‌های ثبت‌شده باشد.</p><div class="form-actions"><button class="small-primary" type="submit">ذخیره تغییرات</button><button type="button" class="text-action" data-close>انصراف</button></div></form></section>`;
+    document.body.appendChild(modal);const close=()=>modal.remove();modal.querySelectorAll("[data-close]").forEach(x=>x.addEventListener("click",close));modal.addEventListener("click",e=>{if(e.target===modal)close();});
+    modal.querySelector("#editChargeForm").addEventListener("submit",async e=>{e.preventDefault();const fd=new FormData(e.currentTarget),amount=parseMoney(fd.get("amount")),month=normalizeDigits(fd.get("month")||"");if(!Number.isFinite(amount)||amount<paid)return alert(`مبلغ صورتحساب باید حداقل ${moneyLabel(paid)} باشد.`);if(!/^\d{4}\/\d{2}$/.test(month)||Number(month.slice(5,7))<1||Number(month.slice(5,7))>12)return alert("ماه را به شکل سال/ماه شمسی وارد کنید.");const updated={...charge,amount,month,description:String(fd.get("description")||"").trim(),updatedAt:new Date().toISOString(),updatedBy:currentUser?.username||""};await AcademyDB.put("financeCharges",updated);await logAction("ویرایش صورتحساب",`${charge.id} · ${moneyLabel(amount)}`);close();renderFinance(host);});
+  }));
+  host.querySelectorAll("[data-delete-charge]").forEach(btn=>btn.addEventListener("click",async()=>{const charge=await AcademyDB.get("financeCharges",Number(btn.dataset.deleteCharge));if(!charge)return;const related=(await AcademyDB.getAll("payments")).filter(p=>Number(p.chargeId)===Number(charge.id));if(related.length)return alert("برای این صورتحساب پرداخت ثبت شده است. ابتدا پرداخت‌های مرتبط را اصلاح یا حذف کنید.");if(!confirm(`صورتحساب ${moneyLabel(charge.amount)} حذف شود؟`))return;await AcademyDB.delete("financeCharges",charge.id);await logAction("حذف صورتحساب",`${charge.id} · ${moneyLabel(charge.amount)}`);renderFinance(host);}));
+  host.querySelectorAll("[data-edit-expense]").forEach(btn=>btn.addEventListener("click",async()=>{const expense=await AcademyDB.get("expenses",Number(btn.dataset.editExpense));if(!expense)return;const modal=document.createElement("div");modal.className="attendance-modal-backdrop";modal.innerHTML=`<section class="attendance-modal" role="dialog" aria-modal="true" aria-label="ویرایش هزینه"><div class="attendance-modal-head"><h3>ویرایش هزینه</h3><button type="button" class="icon-button" data-close>×</button></div><form id="editExpenseForm"><label class="field"><span>عنوان</span><input name="title" required maxlength="120" value="${escapeHtml(expense.title||"")}"></label><label class="field"><span>مبلغ (تومان)</span><input name="amount" data-money-input inputmode="numeric" required value="${escapeHtml(String(expense.amount||0))}"></label><label class="field"><span>تاریخ</span><input name="date" required maxlength="10" value="${escapeHtml(expense.date||jalaliKey())}"></label><label class="field"><span>دسته‌بندی</span><input name="category" maxlength="80" value="${escapeHtml(expense.category||"سایر")}"></label><label class="field"><span>پرداخت‌شده به</span><input name="payee" maxlength="120" value="${escapeHtml(expense.payee||"")}"></label><label class="field"><span>توضیحات</span><input name="notes" maxlength="250" value="${escapeHtml(expense.notes||"")}"></label><div class="form-actions"><button class="small-primary" type="submit">ذخیره تغییرات</button><button type="button" class="text-action" data-close>انصراف</button></div></form></section>`;document.body.appendChild(modal);enhanceJalaliDateInputs(modal);const close=()=>modal.remove();modal.querySelectorAll("[data-close]").forEach(x=>x.addEventListener("click",close));modal.addEventListener("click",e=>{if(e.target===modal)close();});modal.querySelector("#editExpenseForm").addEventListener("submit",async e=>{e.preventDefault();const fd=new FormData(e.currentTarget),amount=parseMoney(fd.get("amount")),date=parseJalaliKey(fd.get("date"));if(!Number.isFinite(amount)||amount<=0)return alert("مبلغ باید بیشتر از صفر باشد.");if(!date)return alert("تاریخ هزینه معتبر نیست.");const updated={...expense,title:String(fd.get("title")||"").trim(),amount,date,category:String(fd.get("category")||"سایر").trim(),payee:String(fd.get("payee")||"").trim(),notes:String(fd.get("notes")||"").trim(),updatedAt:new Date().toISOString(),updatedBy:currentUser?.username||""};await AcademyDB.put("expenses",updated);await logAction("ویرایش هزینه آکادمی",`${updated.title} · ${moneyLabel(amount)}`);close();renderFinance(host);});}));
+  host.querySelectorAll("[data-delete-expense]").forEach(btn=>btn.addEventListener("click",async()=>{const expense=await AcademyDB.get("expenses",Number(btn.dataset.deleteExpense));if(!expense)return;if(!confirm(`هزینه «${expense.title||expense.category}» به مبلغ ${moneyLabel(expense.amount)} حذف شود؟`))return;await AcademyDB.delete("expenses",expense.id);await logAction("حذف هزینه آکادمی",`${expense.title||expense.category} · ${moneyLabel(expense.amount)}`);renderFinance(host);}));
+
   host.querySelector("#expenseForm")?.addEventListener("submit",async e=>{
     e.preventDefault();
     const f=new FormData(e.currentTarget), amount=parseMoney(f.get("amount")), date=parseJalaliKey(f.get("date"));
@@ -3295,7 +3531,7 @@ async function renderBackup(host) {
   let canSyncAsManager = false;
   host.innerHTML = `
     <div class="page-heading"><h2>پشتیبان‌گیری</h2><div class="muted-note">انتقال و خروجی اطلاعات</div></div>
-    <div class="management-tabs backup-tabs" role="tablist"><button type="button" class="active" data-backup-tab="backup">آفلاین</button><button type="button" data-backup-tab="online">آنلاین</button><button type="button" data-backup-tab="sync" hidden>همگام‌سازی قدیمی</button><button type="button" data-backup-tab="cleanup" hidden>مدیریت اطلاعات</button></div>
+    <div class="management-tabs backup-tabs" role="tablist" aria-label="بخش‌های پشتیبان‌گیری"><button type="button" class="active" data-backup-tab="backup">پشتیبان آفلاین</button><button type="button" data-backup-tab="online">Google Drive</button><button type="button" data-backup-tab="sync">همگام‌سازی و رفع تعارض</button><button type="button" data-backup-tab="cleanup" hidden>مدیریت اطلاعات</button></div>
     <div class="backup-tab-panel" data-backup-panel="backup">
     <section class="panel">
       <h2>تهیه پشتیبان</h2>
@@ -3330,15 +3566,16 @@ async function renderBackup(host) {
     </div>
     <div class="backup-tab-panel" data-backup-panel="sync" hidden>
       <section class="panel">
-        <h2>همگام‌سازی بین دستگاه‌ها</h2>
-        <p class="muted-note">همگام‌سازی آنلاین فقط با نشست معتبر مدیر مرکزی و شناسه امن همین دستگاه انجام می‌شود. سایر حساب‌ها به‌صورت محلی کار می‌کنند و تغییراتشان در صف دستگاه باقی می‌ماند.</p>
+        <h2>همگام‌سازی و رفع تعارض‌ها</h2>
+        <p class="muted-note">در این بخش وضعیت ارسال و دریافت اطلاعات را ببینید. همگام‌سازی آنلاین فقط با نشست معتبر مدیر مرکزی انجام می‌شود. اگر یک رکورد در چند دستگاه به شکل متفاوت تغییر کرده باشد، از قسمت تعارض‌ها نسخه نهایی را انتخاب کنید. اطلاعات محلی تا زمان همگام‌سازی محفوظ می‌مانند.</p>
         <label class="field"><span>نشانی اتصال Google Apps Script</span><input id="syncEndpoint" type="url" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off"></label>
         <div class="muted-note" id="managerSyncAccessNote"></div>
         <button type="button" class="secondary-button" id="syncLoginAgain" style="margin-top:8px">رفتن به صفحه ورود مدیر</button>
         <div class="button-row" style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="secondary-button" id="saveSyncSettings">ذخیره نشانی سرویس</button><button type="button" class="primary-button" id="runSyncNow" disabled>همگام‌سازی دستی</button></div>
         <div id="syncQueueSummary" class="muted-note" role="status" style="margin-top:12px">در حال خواندن وضعیت صف...</div>
-        <button type="button" class="secondary-button" id="loadSyncConflicts" style="margin-top:12px" disabled>بررسی و حل تعارض‌ها</button>
-        <div class="muted-note" style="margin-top:6px">اگر یک رکورد در دو دستگاه به شکل متفاوت ویرایش شده باشد، پیش از ادامه باید نسخه نهایی را انتخاب کنید. این انتخاب روی اطلاعات مشترک همه دستگاه‌ها اثر می‌گذارد.</div>
+        <section class="sync-conflict-section" aria-labelledby="syncConflictHeading">
+          <div class="sync-conflict-heading"><div><h3 id="syncConflictHeading">تعارض‌های نیازمند رسیدگی</h3><p class="muted-note">ابتدا تعداد تعارض‌ها را بررسی کنید؛ سپس برای هر مورد نسخه سرور یا نسخه این دستگاه را انتخاب کنید.</p></div><button type="button" class="primary-button sync-conflict-open" id="loadSyncConflicts" disabled>نمایش تعارض‌ها</button></div>
+        </section>
         <div id="syncConflicts" style="margin-top:10px"></div>
         <div id="syncStatus" class="form-error" role="status" style="margin-top:8px"></div>
       </section>
@@ -3362,7 +3599,9 @@ async function renderBackup(host) {
   syncConflictButton.disabled = true;
   const refreshSyncQueue = async () => {
     const q = await AcademyDB.getSyncQueueSummary();
-    syncSummary.textContent = `در انتظار ارسال: ${toPersianDigits(q.pending||0)} · تعارض سرور: ${toPersianDigits(q.conflict||0)} · ارجاع ناقص و متوقف: ${toPersianDigits(q.blocked||0)} · تأییدشده: ${toPersianDigits(q.accepted||0)} · حل‌شده: ${toPersianDigits(q.resolved||0)} · جایگزین‌شده: ${toPersianDigits(q.superseded||0)}`;
+    const conflictCount = Number(q.conflict || 0);
+    syncSummary.textContent = `در انتظار ارسال: ${toPersianDigits(q.pending||0)} · تعارض نیازمند رسیدگی: ${toPersianDigits(conflictCount)} · متوقف: ${toPersianDigits(q.blocked||0)} · تأییدشده: ${toPersianDigits(q.accepted||0)} · حل‌شده: ${toPersianDigits(q.resolved||0)} · جایگزین‌شده: ${toPersianDigits(q.superseded||0)}`;
+    syncConflictButton.textContent = conflictCount ? `نمایش ${toPersianDigits(conflictCount)} تعارض` : "بررسی تعارض‌ها (۰)";
   };
   // Load local settings first; remote manager checks happen only after the page is visible.
   try {
@@ -3414,10 +3653,24 @@ async function renderBackup(host) {
       const cards = details.map(item => {
         const localRow = batch.find(row => String(row.eventId) === String(item.conflictId));
         const resolved = String(item.status) === "RESOLVED";
+        const storeLabels = {students:"هنرجو",courses:"دوره",venues:"سالن",shifts:"شیفت",sessions:"جلسه",enrollments:"ثبت‌نام",attendance:"حضور و غیاب",financeCharges:"صورتحساب",payments:"پرداخت",expenses:"هزینه",settings:"تنظیمات"};
+        const localPayload = localRow?.payload && typeof localRow.payload === "object" ? localRow.payload : {};
+        const serverPayload = item.latestServerEvent?.payload && typeof item.latestServerEvent.payload === "object" ? item.latestServerEvent.payload : {};
+        const recordName = [localPayload.firstName,localPayload.lastName].filter(Boolean).join(" ") || localPayload.name || serverPayload.name || localPayload.code || item.uid;
+        const changedFields = [...new Set([...Object.keys(localPayload),...Object.keys(serverPayload)])].filter(key => !["_syncUpdatedAt","_syncRefs","updatedAt","createdAt","uid","id","photoDataUrl","photoDriveFileId","photoDriveFolderId"].includes(key) && JSON.stringify(localPayload[key]) !== JSON.stringify(serverPayload[key]));
+        const fieldLabels = {firstName:"نام",lastName:"نام خانوادگی",name:"عنوان",phone:"شماره تماس",birthDate:"تاریخ تولد",status:"وضعیت",shiftIds:"شیفت‌ها",shiftId:"شیفت",courseId:"دوره",venueId:"سالن",date:"تاریخ",startDate:"تاریخ شروع",endDate:"تاریخ پایان",amount:"مبلغ",monthlyFee:"شهریه ماهانه",firstMonthFee:"شهریه ماه اول",sessionFee:"شهریه جلسه",feePeriod:"روش محاسبه شهریه",notes:"توضیحات"};
+        const valueText=value=>{if(value===undefined)return "ثبت نشده";if(value===null)return "خالی";if(Array.isArray(value))return value.map(x=>String(x)).join("، ")||"خالی";if(typeof value==="object")return JSON.stringify(value);return String(value);};
+        const changedText = changedFields.length ? changedFields.slice(0,8).map(key=>fieldLabels[key]||key).join("، ") : "جزئیات تفاوت در دسترس نیست";
+        const differenceRows=changedFields.slice(0,8).map(key=>`<div class="sync-conflict-diff-row"><strong>${escapeHtml(fieldLabels[key]||key)}</strong><small>این دستگاه: ${escapeHtml(valueText(localPayload[key]).slice(0,140))}</small><small>آخرین نسخه سرور: ${escapeHtml(valueText(serverPayload[key]).slice(0,140))}</small></div>`).join("");
+        const conflictReason=String(item.conflictType||"").startsWith("BASE_VERSION_MISMATCH")?"نسخه مبنای تغییر این دستگاه با آخرین نسخه ثبت‌شده در سرور یکسان نیست.":String(item.conflictType||"نوع تعارض در دسترس نیست");
+        const localOperation=!localRow?"رویداد محلی در صف پیدا نشد":localRow.operation==="delete"?"حذف":"ثبت یا ویرایش";
+        const serverOperation=item.latestServerEvent?.operation==="delete"?"حذف":item.latestServerEvent?.operation==="upsert"?"ثبت یا ویرایش":"در دسترس نیست";
         return `<section class="panel sync-conflict-card" style="margin-top:8px">
-          <strong>${escapeHtml(item.store)} · ${escapeHtml(item.uid)}</strong>
-          <div class="muted-note">نسخه مبنای این دستگاه: ${toPersianDigits(item.baseVersion||0)} · آخرین نسخه سرور: ${toPersianDigits(item.latestServerVersion||0)} · وضعیت: ${resolved?"حل‌شده در سرور":"باز"}</div>
-          ${localRow?`<div class="muted-note">تغییر محلی: ${localRow.operation==="delete"?"حذف":"ثبت یا ویرایش"}</div>`:""}
+          <strong>${escapeHtml(storeLabels[item.store] || item.store)} · ${escapeHtml(recordName)}</strong>
+          <div class="muted-note">شناسه رکورد: ${escapeHtml(item.uid)} · نسخه پایه دستگاه: ${toPersianDigits(item.baseVersion||0)} · نسخه فعلی سرور: ${toPersianDigits(item.latestServerVersion||0)} · وضعیت: ${resolved?"حل‌شده در سرور":"در انتظار رسیدگی"}</div>
+          <div class="muted-note">علت تعارض: ${escapeHtml(conflictReason)}</div>
+          <div class="muted-note">نوع تغییر این دستگاه: ${localOperation} · آخرین تغییر سرور: ${serverOperation} · فیلدهای متفاوت: ${escapeHtml(changedText)}</div>
+          ${differenceRows?`<div class="sync-conflict-diff-grid">${differenceRows}</div>`:`<div class="muted-note">مقدار فیلدهای متفاوت از دو نسخه قابل استخراج نیست.</div>`}
           ${resolved?`<button type="button" class="secondary-button" data-resolve-conflict="${escapeHtml(item.conflictId)}" data-resolve-choice="server">اعمال نسخه نهایی سرور روی این دستگاه</button>`:`<div class="button-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button type="button" class="secondary-button" data-resolve-conflict="${escapeHtml(item.conflictId)}" data-resolve-choice="server" ${item.latestServerEvent?"":"disabled"}>پذیرش نسخه سرور</button><button type="button" class="primary-button" data-resolve-conflict="${escapeHtml(item.conflictId)}" data-resolve-choice="local">حفظ نسخه این دستگاه</button></div>${item.latestServerEvent?"":"<div class=\"muted-note\">نسخه نهایی قابل بازیابی از سرور نیست؛ گزینه پذیرش نسخه سرور غیرفعال است.</div>"}`}
         </section>`;
       }).join("");
@@ -3439,7 +3692,7 @@ async function renderBackup(host) {
         }
       }));
     } catch (error) { syncConflictsHost.textContent = `دریافت تعارض‌ها انجام نشد: ${error.message}`; }
-    finally { syncConflictButton.disabled = false; }
+    finally { syncConflictButton.disabled = !canSyncAsManager; }
   };
   syncConflictButton.addEventListener("click", loadSyncConflicts);
   syncRunButton.addEventListener("click", async () => {
@@ -3786,7 +4039,8 @@ async function renderCourses(host) {
   courses.splice(0, courses.length, ...courses.filter(x => !x.deletedAt));
   venues.splice(0, venues.length, ...venues.filter(x => !x.deletedAt));
   shifts.splice(0, shifts.length, ...shifts.filter(x => !x.deletedAt));
-  const activeCourses = courses.filter(x => x.status === "active").length;
+  const managementToday=jalaliKey();
+  const activeCourses = courses.filter(x => !x.deletedAt && x.status === "active" && (!parseJalaliKey(x.startDate) || parseJalaliKey(x.startDate)<=managementToday) && (!parseJalaliKey(x.endDate) || parseJalaliKey(x.endDate)>=managementToday)).length;
   const daysList = [["sat","شنبه"],["sun","یکشنبه"],["mon","دوشنبه"],["tue","سه‌شنبه"],["wed","چهارشنبه"],["thu","پنجشنبه"],["fri","جمعه"]];
 
   host.innerHTML = `
@@ -3829,7 +4083,7 @@ async function renderCourses(host) {
         <input type="hidden" name="recordId">
         <div class="form-grid">
           <label class="field"><span>عنوان / گروه سنی شیفت</span><select name="name" required><option value="">انتخاب کنید</option><option value="بزرگسالان">بزرگسالان</option><option value="نوجوانان">نوجوانان</option><option value="کودکان">کودکان</option></select></label>
-          <label class="field"><span>دوره</span><select name="courseId" required>${courses.filter(c=>c.status!=="ended").map(c=>`<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select></label>
+          <label class="field"><span>دوره</span><select name="courseId" required>${courses.filter(c=>!c.deletedAt&&c.status==="active"&&(!parseJalaliKey(c.endDate)||parseJalaliKey(c.endDate)>=jalaliKey())).map(c=>`<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select></label>
           <label class="field"><span>سالن</span><select name="venueId" required>${venues.map(v=>`<option value="${v.id}">${escapeHtml(v.name)}</option>`).join("")}</select></label>
           <label class="field"><span>روز هفته</span><select name="day" required><option value="">انتخاب روز</option>${daysList.map(([v,l])=>`<option value="${v}">${l}</option>`).join("")}</select></label>
           <label class="field"><span>ساعت شروع</span><select name="startTime" required><option value="">انتخاب ساعت</option>${timeOptions()}</select></label>
@@ -3840,7 +4094,7 @@ async function renderCourses(host) {
         ${!courses.length||!venues.length?`<p class="muted-note">برای ثبت شیفت، ابتدا حداقل یک دوره و یک سالن ثبت کنید.</p>`:""}
       </form>
     </section>
-    <section class="panel"><h2>دوره‌های ثبت‌شده</h2><div class="record-list">${courses.length?courses.map(c=>`<div class="record-row"><strong>${escapeHtml(c.name)}</strong><small>${c.status==="active"?"فعال":c.status==="paused"?"متوقف":"پایان‌یافته"} · شهریه ماهانه: ${moneyLabel(c.monthlyFee??c.fee??0)} · ${escapeHtml(c.startDate||"بدون تاریخ شروع")} تا ${escapeHtml(c.endDate||"بدون تاریخ پایان")}</small><div class="record-actions"><button class="text-action" data-edit-course="${c.id}">ویرایش</button><button class="text-action danger-action" data-delete-course="${c.id}">حذف</button><button class="text-action" data-course-status="${c.id}">${c.status==="active"?"توقف دوره":"فعال‌سازی"}</button></div></div>`).join(""):`<p class="empty-state">هنوز دوره‌ای ثبت نشده است.</p>`}</div></section>
+    <section class="panel"><h2>دوره‌های ثبت‌شده</h2><div class="record-list">${courses.length?courses.map(c=>`<div class="record-row"><strong>${escapeHtml(c.name)}</strong><small>${escapeHtml(courseLifecycleLabel(c))} · شهریه ماهانه: ${moneyLabel(c.monthlyFee??c.fee??0)} · ${escapeHtml(c.startDate||"بدون تاریخ شروع")} تا ${escapeHtml(c.endDate||"بدون تاریخ پایان")}</small><div class="record-actions"><button class="text-action" data-edit-course="${c.id}">ویرایش</button><button class="text-action danger-action" data-delete-course="${c.id}">حذف</button><button class="text-action" data-course-status="${c.id}">${c.status==="active"?"توقف دوره":"فعال‌سازی"}</button></div></div>`).join(""):`<p class="empty-state">هنوز دوره‌ای ثبت نشده است.</p>`}</div></section>
     <section class="panel"><h2>سالن‌های ثبت‌شده</h2><div class="record-list">${venues.length?venues.map(v=>`<div class="record-row"><strong>${escapeHtml(v.name)}</strong><small>${escapeHtml(v.address||"آدرس ثبت نشده")} · ${escapeHtml(v.phone||"بدون شماره تماس")} · ${v.rentPeriod==="perShift"?`هزینه هر شیفت ۹۰ دقیقه‌ای: ${moneyLabel(v.rent)}`:`اجاره ماهانه ثبت‌شده: ${moneyLabel(v.rent)}`}</small><div class="record-actions"><button class="text-action" data-edit-venue="${v.id}">ویرایش</button><button class="text-action danger-action" data-delete-venue="${v.id}">حذف</button></div></div>`).join(""):`<p class="empty-state">هنوز سالنی ثبت نشده است.</p>`}</div></section>
     <section class="panel"><h2>شیفت‌های ثبت‌شده</h2><div class="record-list">${shifts.length?shifts.map(sh=>{const c=courses.find(x=>x.id===Number(sh.courseId));const v=venues.find(x=>x.id===Number(sh.venueId));return `<div class="record-row"><strong>${escapeHtml(sh.code)} · ${escapeHtml(sh.name)}</strong><small>${escapeHtml(c?.name||"دوره حذف‌شده")} · ${escapeHtml(v?.name||"سالن حذف‌شده")} · ${escapeHtml((sh.days||[]).map(d=>daysList.find(x=>x[0]===d)?.[1]||d).join("، "))} · ${escapeHtml(sh.startTime)} تا ${escapeHtml(sh.endTime)}</small><div class="record-actions"><button class="text-action" data-edit-shift="${sh.id}">ویرایش</button><button class="text-action danger-action" data-delete-shift="${sh.id}">حذف</button></div></div>`;}).join(""):`<p class="empty-state">هنوز شیفتی ثبت نشده است.</p>`}</div></section></div>`;
 
@@ -3954,16 +4208,13 @@ async function renderCourses(host) {
     return false;
   }
   const detachDeletedShifts = async (shiftIds, courseId = null) => {
+    // Keep enrollment rows and their original course/shift IDs intact. They are referenced
+    // by attendance and finance ledgers; deleted course/shift records are hidden from
+    // active pickers, while historical reports can still resolve their original context.
     const wanted = new Set(shiftIds.map(Number));
     const enrollments = await AcademyDB.getAll("enrollments");
-    const affected = enrollments.filter(en => (courseId != null && Number(en.courseId) === Number(courseId)) || (Array.isArray(en.shiftIds) ? en.shiftIds.some(id=>wanted.has(Number(id))) : wanted.has(Number(en.shiftId))));
-    for (const en of affected) {
-      if (courseId != null && Number(en.courseId) === Number(courseId)) { await AcademyDB.delete("enrollments", Number(en.id)); continue; }
-      const ids = (Array.isArray(en.shiftIds) && en.shiftIds.length ? en.shiftIds : (en.shiftId!=null?[en.shiftId]:[])).map(Number).filter(id=>!wanted.has(id));
-      if (!ids.length) await AcademyDB.delete("enrollments", Number(en.id));
-      else { en.shiftIds=ids; en.shiftId=ids[0]; await AcademyDB.put("enrollments",en); }
-    }
-    return affected;
+    return enrollments.filter(en => (courseId != null && Number(en.courseId) === Number(courseId)) ||
+      (Array.isArray(en.shiftIds) ? en.shiftIds.some(id=>wanted.has(Number(id))) : wanted.has(Number(en.shiftId))));
   };
   const affectedStudentNames = async rows => {
     const students = await AcademyDB.getAll("students"), ids=[...new Set(rows.map(x=>Number(x.studentId)))];
@@ -3974,13 +4225,13 @@ async function renderCourses(host) {
     const linkedShifts=(await AcademyDB.getAll("shifts")).filter(x=>Number(x.courseId)===id&&!x.deletedAt);
     const enrollments=(await AcademyDB.getAll("enrollments")).filter(x=>Number(x.courseId)===id);
     const names=await affectedStudentNames(enrollments);
-    const msg=`دوره «${r.name}» حذف شود؟\nشیفت‌های وابسته: ${linkedShifts.length}\nهنرجویان ثبت‌نام‌شده: ${names.length?names.join("، "):"ندارد"}\nبا تأیید، ارتباط این دوره و شیفت‌هایش از پرونده هنرجویان حذف می‌شود. سوابق حضور و غیاب و تراکنش‌های مالی گذشته برای گزارش و حسابرسی حفظ می‌شوند.`;
+    const msg=`دوره «${r.name}» حذف شود؟\nشیفت‌های وابسته: ${linkedShifts.length}\nهنرجویان ثبت‌نام‌شده: ${names.length?names.join("، "):"ندارد"}\nبا تأیید، دوره و شیفت‌ها غیرفعال می‌شوند؛ سوابق ثبت‌نام، حضور و غیاب و تراکنش‌های مالی بدون تغییر حفظ می‌شوند.`;
     if(!confirm(msg))return;
     await AcademyDB.saveLocalSnapshot();const stamp=new Date().toISOString();
     await detachDeletedShifts(linkedShifts.map(x=>x.id),id);
     await AcademyDB.put("courses",{...r,deletedAt:stamp,deletedBy:currentUser?.username||"admin"});
     for(const sh of linkedShifts)await AcademyDB.put("shifts",{...sh,deletedAt:stamp,deletedBy:currentUser?.username||"admin"});
-    await logAction("حذف دوره و حذف ارتباط از پرونده هنرجویان",`${r.name} · ${names.length} هنرجو`);renderApp();
+    await logAction("غیرفعال‌سازی دوره با حفظ سوابق ثبت‌نام",`${r.name} · ${names.length} هنرجو`);renderApp();
   }));
   host.querySelectorAll("[data-delete-venue]").forEach(btn=>btn.addEventListener("click",async()=>{
     const id=Number(btn.dataset.deleteVenue),r=await AcademyDB.get("venues",id);if(!r)return;
@@ -3988,21 +4239,21 @@ async function renderCourses(host) {
     const shiftIds=linkedShifts.map(x=>Number(x.id));
     const enrollments=(await AcademyDB.getAll("enrollments")).filter(en=>(Array.isArray(en.shiftIds)&&en.shiftIds.length?en.shiftIds:(en.shiftId!=null?[en.shiftId]:[])).some(sid=>shiftIds.includes(Number(sid))));
     const names=await affectedStudentNames(enrollments);
-    if(!confirm(`سالن «${r.name}» حذف شود؟\nشیفت‌های وابسته: ${linkedShifts.length}\nهنرجویان متأثر: ${names.length?names.join("، "):"ندارد"}\nبا تأیید، شیفت‌های این سالن از پرونده هنرجویان حذف می‌شوند. سوابق گذشته حفظ خواهند شد.`))return;
+    if(!confirm(`سالن «${r.name}» حذف شود؟\nشیفت‌های وابسته: ${linkedShifts.length}\nهنرجویان متأثر: ${names.length?names.join("، "):"ندارد"}\nبا تأیید، شیفت‌های این سالن غیرفعال می‌شوند؛ ثبت‌نام‌ها و سوابق گذشته بدون تغییر حفظ خواهند شد.`))return;
     await AcademyDB.saveLocalSnapshot();const stamp=new Date().toISOString();
     await detachDeletedShifts(shiftIds);
     await AcademyDB.put("venues",{...r,deletedAt:stamp,deletedBy:currentUser?.username||"admin"});
     for(const sh of linkedShifts)await AcademyDB.put("shifts",{...sh,deletedAt:stamp,deletedBy:currentUser?.username||"admin"});
-    await logAction("حذف سالن و شیفت‌های وابسته از پرونده هنرجویان",`${r.name} · ${names.length} هنرجو`);renderApp();
+    await logAction("غیرفعال‌سازی سالن و شیفت‌ها با حفظ سوابق",`${r.name} · ${names.length} هنرجو`);renderApp();
   }));
   host.querySelectorAll("[data-delete-shift]").forEach(btn=>btn.addEventListener("click",async()=>{
     const id=Number(btn.dataset.deleteShift),r=await AcademyDB.get("shifts",id);if(!r)return;
     const enrollments=(await AcademyDB.getAll("enrollments")).filter(en=>(Array.isArray(en.shiftIds)&&en.shiftIds.length?en.shiftIds:(en.shiftId!=null?[en.shiftId]:[])).some(sid=>Number(sid)===id));
     const names=await affectedStudentNames(enrollments);
-    if(!confirm(`شیفت «${r.name}» (${r.code}) حذف شود؟\nهنرجویان ثبت‌نام‌شده: ${names.length?names.join("، "):"ندارد"}\nبا تأیید، این شیفت از پرونده هنرجویان حذف می‌شود؛ اگر هنرجویی شیفت دیگری در همان دوره داشته باشد، آن ثبت‌نام باقی می‌ماند. سوابق حضور و غیاب و مالی گذشته حفظ می‌شوند.`))return;
+    if(!confirm(`شیفت «${r.name}» (${r.code}) حذف شود؟\nهنرجویان ثبت‌نام‌شده: ${names.length?names.join("، "):"ندارد"}\nبا تأیید، این شیفت غیرفعال می‌شود؛ ارتباط آن با ثبت‌نام‌های قبلی و تمام سوابق حضور و غیاب و مالی حفظ خواهد شد.`))return;
     await AcademyDB.saveLocalSnapshot();await detachDeletedShifts([id]);
     await AcademyDB.put("shifts",{...r,deletedAt:new Date().toISOString(),deletedBy:currentUser?.username||"admin"});
-    await logAction("حذف شیفت از پرونده هنرجویان",`${r.code} ${r.name} · ${names.length} هنرجو`);renderApp();
+    await logAction("غیرفعال‌سازی شیفت با حفظ سوابق",`${r.code} ${r.name} · ${names.length} هنرجو`);renderApp();
   }));
   host.querySelectorAll("[data-course-status]").forEach(btn=>btn.addEventListener("click",async()=>{const c=await AcademyDB.get("courses",Number(btn.dataset.courseStatus));if(!c)return;c.status=c.status==="active"?"paused":"active";await AcademyDB.put("courses",c);await logAction("تغییر وضعیت دوره",c.name);renderApp();}));
 }
