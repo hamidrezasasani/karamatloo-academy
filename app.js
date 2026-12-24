@@ -735,134 +735,36 @@ function renderGenerationMigrationScreen() {
 
 
 async function ensureDataGenerationReady(forceRetry = false) {
-  if (
-    generationMigrationState === "applying" ||
-    generationMigrationState === "checking" ||
-    generationMigrationState === "wiping"
-  ) {
-    return false;
-  }
-
-  const localGen = await getLocalDataGeneration();
-
-  if (localGen === DATA_GENERATION && !forceRetry) {
-    generationMigrationState = null;
-    generationMigrationMessage = "";
-    return true;
-  }
-
-  if (!currentUser || currentUser.role !== "admin") {
-    generationMigrationState = "error";
-    generationMigrationMessage =
-      "برای دریافت اطلاعات مرجع باید با حساب مدیر وارد شوید.";
-    renderGenerationMigrationScreen();
-    return false;
-  }
-
-  if (!navigator.onLine) {
-    generationMigrationState = "waiting_server";
-    generationMigrationMessage =
-      "برای دریافت اطلاعات مرجع اتصال اینترنت لازم است.";
-    renderGenerationMigrationScreen();
+  // نسخه فعلی آفلاین‌محور است؛ تغییر نسل نباید اطلاعات محلی را پاک کند
+  // یا برای راه‌اندازی برنامه به نشست و Snapshot سرور وابسته باشد.
+  if (generationMigrationState === "checking" || generationMigrationState === "applying") {
     return false;
   }
 
   try {
-    // نگهداری کاربر مدیر در حافظه پیش از پاک‌سازی
-    const migrationUser = currentUser;
+    const localGen = await getLocalDataGeneration();
 
-    generationMigrationState = "checking";
-    generationMigrationMessage = "در حال تأیید هویت مدیر...";
-    renderGenerationMigrationScreen();
+    if (localGen !== DATA_GENERATION) {
+      generationMigrationState = "applying";
+      generationMigrationMessage = "در حال آماده‌سازی اطلاعات محلی...";
+      renderGenerationMigrationScreen();
 
-    // اطمینان از وجود نشست معتبر پیش از پاک‌سازی
-    let managerSession = await AcademyDB.getManagerSession();
-
-    if (
-      managerSession &&
-      String(managerSession.managerId) !== String(migrationUser.uid)
-    ) {
-      await AcademyDB.clearManagerSession();
-      managerSession = null;
-    }
-
-    if (!managerSession) {
-      managerSession = await AcademyDB.managerLogin(migrationUser);
-    }
-
-    if (
-      !managerSession ||
-      String(managerSession.managerId) !== String(migrationUser.uid)
-    ) {
-      throw new Error("نشست معتبر مدیر ایجاد نشد.");
-    }
-
-    generationMigrationState = "applying";
-    generationMigrationMessage =
-      "در حال متوقف‌کردن همگام‌سازی...";
-    renderGenerationMigrationScreen();
-
-    
-
-    generationMigrationState = "wiping";
-    generationMigrationMessage =
-      "در حال پاک‌سازی اطلاعات قدیمی دستگاه...";
-    renderGenerationMigrationScreen();
-
-    // ابتدا پاک‌سازی کامل اطلاعات عملیاتی دستگاه
-    await AcademyDB.clearForNewGeneration();
-
-    generationMigrationState = "applying";
-    generationMigrationMessage =
-      "در حال دریافت اطلاعات مرجع از سرور...";
-    renderGenerationMigrationScreen();
-
-    // سپس دریافت Snapshot با کاربر حفظ‌شده در حافظه
-    const snapshot = await AcademyDB.getFullSnapshot(migrationUser);
-
-    if (
-      !snapshot ||
-      typeof snapshot !== "object" ||
-      !snapshot.stores
-    ) {
-      throw new Error("اطلاعات دریافتی از سرور معتبر نیست.");
-    }
-
-    generationMigrationMessage =
-      "در حال نصب اطلاعات مرجع...";
-    renderGenerationMigrationScreen();
-
-    const installed = await AcademyDB.installGenerationSnapshot(
-      snapshot,
-      DATA_GENERATION
-    );
-
-    if (!installed || installed.installed !== true) {
-      throw new Error("نصب اطلاعات مرجع تأیید نشد.");
+      // فقط نشانگر نسل به‌روز می‌شود؛ همه رکوردهای محلی و حساب‌ها حفظ می‌شوند.
+      await setLocalDataGeneration(DATA_GENERATION);
     }
 
     generationMigrationState = null;
     generationMigrationMessage = "";
-
-    managerAuthStatusMessage =
-      `اطلاعات مرجع نسل ${DATA_GENERATION} با موفقیت دریافت شد.`;
-
-    renderApp();
     return true;
-
   } catch (error) {
-    console.error("Generation migration failed:", error);
-
+    console.error("Local data generation check failed:", error);
     generationMigrationState = "error";
     generationMigrationMessage =
-      "دریافت اطلاعات مرجع انجام نشد: " +
-      String(error?.message || error);
-
+      "آماده‌سازی اطلاعات محلی انجام نشد: " + String(error?.message || error);
     renderGenerationMigrationScreen();
     return false;
   }
 }
-
 
 
 
