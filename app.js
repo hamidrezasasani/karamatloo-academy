@@ -2955,11 +2955,16 @@ async function renderAttendance(host) {
     }
     return true;
   };
-  const datePickerHtml = `<label class="field"><span>۱- انتخاب تاریخ</span><select id="attendanceDate" class="date-session-select attendance-compact-select">${dateWindow.map(key=>{
-    const label = formatAttendanceDateLabel(key);
-    const sessCount = sessions.filter(s => s.date === key).length;
-    return `<option value="${escapeHtml(key)}" ${key===selectedAttendanceDate?"selected":""}>${escapeHtml(label)}${sessCount?` · ${toPersianDigits(sessCount)} جلسه`:""}</option>`;
-  }).join("")}</select></label>`;
+  const dateSet = new Set(dateWindow);
+  const datePickerHtml = `<div class="field attendance-date-field"><span>۱- انتخاب تاریخ</span>
+    <button type="button" id="openAttendanceCalendar" class="date-session-select attendance-compact-select attendance-date-btn" aria-haspopup="dialog">
+      <span class="attendance-date-btn-label">${escapeHtml(formatAttendanceDateLabel(selectedAttendanceDate))}</span>
+      <span class="attendance-date-btn-icon" aria-hidden="true">📅</span>
+    </button>
+    <select id="attendanceDate" class="sr-only" tabindex="-1" aria-hidden="true">${dateWindow.map(key=>{
+      return `<option value="${escapeHtml(key)}" ${key===selectedAttendanceDate?"selected":""}>${escapeHtml(key)}</option>`;
+    }).join("")}</select>
+  </div>`;
   const shiftPickerHtml = `<label class="field attendance-shift-dropdown"><span>۲- انتخاب شیفت</span><select id="attendanceShift" class="attendance-compact-select">${shiftsForSelectedDate.length?shiftsForSelectedDate.map(sh=>{
     const count = rosterFor(sh.id, selectedAttendanceDate).length;
     const days = shiftDayKeys(sh).map(d=>dayNames[d]||d).join("، ")||"روز نامشخص";
@@ -3042,20 +3047,101 @@ async function renderAttendance(host) {
     const nextShift=activeShifts.find(sh=>Number(sh.id)===Number(selectedRosterShiftId));
     const nextCourse=nextShift?courses.find(c=>Number(c.id)===Number(nextShift.courseId)):null;
     selectedAttendanceDate=nearestShiftDate(nextShift,nextCourse,sessions,null);
-    renderApp();
+    const page=document.getElementById("pageContent")||host;
+    renderAttendance(page);
   }));
+  const softRerenderAttendance = () => {
+    // Only rebuild attendance content — avoids full-app white flash.
+    const page = document.getElementById("pageContent") || host;
+    renderAttendance(page);
+  };
+  const openAttendanceCalendar = () => {
+    const shiftDays = new Set(dateWindow);
+    let viewKey = selectedAttendanceDate || jalaliToday;
+    let viewDate = jalaliKeyToDate(viewKey) || new Date();
+    let parts = localJalaliParts(viewDate);
+    const modal = document.createElement("div");
+    modal.className = "attendance-modal-backdrop jalali-cal-backdrop";
+    const weekdayLabels = ["ش","ی","د","س","چ","پ","ج"]; // sat..fri
+    const monthNames = ["","فروردین","اردیبهشت","خرداد","تیر","مرداد","شهریور","مهر","آبان","آذر","دی","بهمن","اسفند"];
+    const daysInMonth = (y,m) => {
+      const keys=[];
+      for(let d=1;d<=31;d++){
+        const key=`${y}/${String(m).padStart(2,"0")}/${String(d).padStart(2,"0")}`;
+        const dt=jalaliKeyToDate(key);
+        if(!dt) break;
+        const p=localJalaliParts(dt);
+        if(p.year!==y||p.month!==m) break;
+        keys.push({key, date:dt, day:d});
+      }
+      return keys;
+    };
+    const paint = () => {
+      const days = daysInMonth(parts.year, parts.month);
+      const first = days[0]?.date;
+      // getDay: 0=Sun .. 6=Sat → shift so Saturday=0
+      const startPad = first ? (first.getDay()+1)%7 : 0;
+      const cells = [];
+      for(let i=0;i<startPad;i++) cells.push(`<span class="jalali-cal-cell empty"></span>`);
+      for(const item of days){
+        const isSelected = item.key === selectedAttendanceDate;
+        const isToday = item.key === jalaliToday;
+        const hasShift = shiftDays.has(item.key);
+        const disabled = !hasShift;
+        cells.push(`<button type="button" class="jalali-cal-cell${hasShift?" has-shift":""}${isSelected?" selected":""}${isToday?" is-today":""}" data-cal-day="${item.key}" ${disabled?"disabled":""}>${toPersianDigits(item.day)}</button>`);
+      }
+      modal.innerHTML = `<section class="attendance-modal jalali-cal-modal" role="dialog" aria-modal="true" aria-label="تقویم حضور">
+        <div class="attendance-modal-head">
+          <button type="button" class="icon-button" id="calPrevMonth" aria-label="ماه قبل">‹</button>
+          <h3>${monthNames[parts.month]} ${toPersianDigits(parts.year)}</h3>
+          <button type="button" class="icon-button" id="calNextMonth" aria-label="ماه بعد">›</button>
+        </div>
+        <div class="jalali-cal-weekdays">${weekdayLabels.map(w=>`<span>${w}</span>`).join("")}</div>
+        <div class="jalali-cal-grid">${cells.join("")}</div>
+        <p class="muted-note jalali-cal-hint">روزهای رنگی دارای شیفت هستند. فقط همان‌ها قابل انتخاب‌اند.</p>
+        <div class="form-actions"><button type="button" class="secondary-button" id="calClose">بستن</button></div>
+      </section>`;
+      modal.querySelector("#calClose").onclick = () => modal.remove();
+      modal.querySelector("#calPrevMonth").onclick = () => {
+        let m = parts.month - 1, y = parts.year;
+        if (m < 1) { m = 12; y--; }
+        parts = { year:y, month:m, day:1 };
+        paint();
+      };
+      modal.querySelector("#calNextMonth").onclick = () => {
+        let m = parts.month + 1, y = parts.year;
+        if (m > 12) { m = 1; y++; }
+        parts = { year:y, month:m, day:1 };
+        paint();
+      };
+      modal.querySelectorAll("[data-cal-day]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const key = parseJalaliKey(btn.dataset.calDay);
+          if (!key) return;
+          selectedAttendanceDate = key;
+          selectedRosterShiftId = null;
+          modal.remove();
+          softRerenderAttendance();
+        });
+      });
+    };
+    paint();
+    modal.addEventListener("click", e => { if (e.target === modal) modal.remove(); });
+    (document.getElementById("pageContent") || host || document.body).appendChild(modal);
+  };
+  host.querySelector("#openAttendanceCalendar")?.addEventListener("click", openAttendanceCalendar);
   host.querySelector("#attendanceDate")?.addEventListener("change",e=>{
     const value=parseJalaliKey(e.target.value);
     if(!value){e.target.value=dateKey;return;}
     selectedAttendanceDate=value;
     selectedRosterShiftId=null;
-    renderApp();
+    softRerenderAttendance();
   });
   host.querySelector("#attendanceShift")?.addEventListener("change",e=>{
     const nextId=Number(e.target.value);
     if(!nextId)return;
     selectedRosterShiftId=nextId;
-    renderApp();
+    softRerenderAttendance();
   });
   host.querySelector("#cancelThisSession")?.addEventListener("click",async()=>{
     if(!confirm("جلسه لغو شود؟ با این کار برای هنرجویان غیبت ثبت نمی‌شود."))return;

@@ -1029,3 +1029,85 @@ input[data-money-input]{direction:ltr;text-align:right;font-variant-numeric:tabu
   min-width:64px;font-size:12px;font-weight:800;padding:6px 10px
 }
 .shift-mgmt-filters{position:relative;z-index:2}
+
+/* ===== Mobile-first polish ===== */
+html{ -webkit-text-size-adjust:100%; }
+body{ overscroll-behavior-y:none; }
+.content{ padding:12px 12px 88px; }
+.panel{ border-radius:16px; padding:12px; }
+.page-heading h2{ font-size:18px; }
+.management-tabs button, .settings-tabs button{
+  min-height:44px; font-size:13px; padding:10px 6px;
+}
+.field span{ font-size:12px; }
+.field input, .field select, .filter-select, .attendance-compact-select{
+  min-height:44px; font-size:15px; border-radius:12px;
+}
+.roster-student, .student-contact-row, .record-row, .selectable-record{
+  min-height:52px; padding:10px 12px;
+}
+.nav-item{ min-height:52px; font-size:11px; }
+.topbar h1{ font-size:15px; }
+.muted-note{ font-size:11px; line-height:1.7; }
+
+/* Attendance date button + Jalali calendar */
+.attendance-date-btn{
+  display:flex!important; align-items:center; justify-content:space-between;
+  width:100%; text-align:right; cursor:pointer; font-weight:800!important;
+  background:linear-gradient(135deg,#edf5ff 0%,#dceaff 100%)!important;
+  border:1px solid #9bbce5!important; color:#17365f!important;
+}
+.attendance-date-btn-icon{ font-size:18px; opacity:.9; }
+.sr-only{
+  position:absolute!important; width:1px; height:1px; padding:0; margin:-1px;
+  overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0;
+}
+.jalali-cal-modal{ max-width:360px; width:min(94vw,360px); }
+.jalali-cal-modal .attendance-modal-head{
+  display:flex; align-items:center; justify-content:space-between; gap:8px;
+}
+.jalali-cal-modal .attendance-modal-head h3{ margin:0; font-size:16px; }
+.jalali-cal-weekdays{
+  display:grid; grid-template-columns:repeat(7,1fr); gap:4px;
+  margin:10px 0 6px; text-align:center; font-size:11px; color:#697891; font-weight:700;
+}
+.jalali-cal-grid{
+  display:grid; grid-template-columns:repeat(7,1fr); gap:4px;
+}
+.jalali-cal-cell{
+  aspect-ratio:1; border:0; border-radius:12px; background:#f4f7fb;
+  color:#243447; font-weight:700; font-size:14px; cursor:pointer;
+  display:grid; place-items:center; min-height:40px;
+}
+.jalali-cal-cell.empty{ background:transparent; pointer-events:none; }
+.jalali-cal-cell.has-shift{
+  background:#e7f0ff; color:#0f56bd; box-shadow:inset 0 0 0 1px #9bbce5;
+}
+.jalali-cal-cell.is-today{ outline:2px solid #1769d2; outline-offset:-2px; }
+.jalali-cal-cell.selected{
+  background:#1769d2!important; color:#fff!important; box-shadow:none;
+}
+.jalali-cal-cell:disabled{
+  background:#f0f2f5; color:#b0b8c4; cursor:not-allowed; box-shadow:none;
+}
+.jalali-cal-hint{ margin:10px 0 0; font-size:11px; text-align:center; }
+
+@media (max-width:480px){
+  .content{ padding:10px 10px 90px; }
+  .stats{ gap:8px; }
+  .stats .stat strong{ font-size:16px; }
+  .form-actions{ gap:8px; }
+  .form-actions button{ min-height:44px; }
+  .add-record-round-lg, .add-student-round{
+    width:48px!important; height:48px!important; min-width:48px!important; font-size:26px!important;
+  }
+  .attendance-picker-panel .field{ margin-bottom:10px; }
+  .attendance-shift-dropdown select{ font-size:14px!important; }
+  .student-title-actions{ gap:8px; }
+  .icon-chip{ width:44px!important; height:44px!important; font-size:16px!important; }
+  .management-tabs-prominent button{ font-weight:800; }
+  .list-heading-row h2{ font-size:15px; }
+}
+
+/* Reduce layout jump when soft-refreshing attendance */
+.attendance-picker-panel{ min-height:120px; }
