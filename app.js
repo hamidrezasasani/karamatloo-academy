@@ -644,7 +644,8 @@ async function start() {
   try {
     await AcademyDB.open();
     try { if (navigator.storage?.persist) await navigator.storage.persist(); } catch (e) { console.warn("Persistent storage request was not granted", e); }
-    await registerServiceWorker();
+    // Service worker updates must never block the local app from opening.
+    void registerServiceWorker();
     const users = await AcademyDB.getAll("users");
     renderLogin(!users.length ? "برای راه‌اندازی نخستین، نام کاربری zk1 و رمز مدیر را وارد کنید؛ ثبت مدیر مرکزی با تأیید مالک گوگل انجام می‌شود." : "");
   } catch (err) {
