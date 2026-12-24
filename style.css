@@ -1167,3 +1167,68 @@ body{ overscroll-behavior-y:none; }
 .jalali-cal-head h3{font-size:16px;font-weight:800;margin:0;color:#123d7a}
 .profile-payment-actions{pointer-events:auto;z-index:2;position:relative}
 .icon-pay-edit,.icon-pay-delete{pointer-events:auto;position:relative;z-index:3}
+
+
+/* ===== Locked chrome: only main content scrolls ===== */
+html, body{
+  height:100%;
+  overflow:hidden;
+  overscroll-behavior:none;
+}
+.app-shell{
+  max-width:760px;
+  height:100dvh;
+  max-height:100dvh;
+  margin:auto;
+  background:var(--bg);
+  display:flex;
+  flex-direction:column;
+  overflow:hidden;
+  padding-bottom:0!important;
+  position:relative;
+}
+.topbar{
+  flex:0 0 auto;
+  position:relative!important;
+  top:auto!important;
+  z-index:40;
+  border-radius:0 0 22px 22px;
+}
+.content, main.content, #pageContent{
+  flex:1 1 auto;
+  min-height:0;
+  overflow-y:auto;
+  overflow-x:hidden;
+  -webkit-overflow-scrolling:touch;
+  overscroll-behavior-y:contain;
+  padding-bottom:16px!important;
+}
+.bottom-nav{
+  position:relative!important;
+  bottom:auto!important;
+  left:auto!important;
+  right:auto!important;
+  flex:0 0 auto;
+  width:100%!important;
+  max-width:none!important;
+  margin:0!important;
+  transform:none!important;
+  -webkit-transform:none!important;
+  z-index:50;
+  border-top:1px solid var(--line);
+  background:#fffffffa;
+  backdrop-filter:blur(12px);
+  padding:8px 6px calc(8px + env(safe-area-inset-bottom,0px));
+}
+.font-scale-widget{
+  bottom:calc(70px + env(safe-area-inset-bottom))!important;
+}
+/* Login screen can scroll if needed */
+body:has(.login-card) , body:has(.login-card) html{
+  overflow:auto;
+}
+body:has(.login-card) .app-shell{
+  height:auto;
+  min-height:100dvh;
+  overflow:auto;
+}

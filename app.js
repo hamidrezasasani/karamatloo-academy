@@ -642,14 +642,18 @@ async function logAction(action, details="") {
 
 async function start() {
   try {
-    // Fail fast if #app is missing
     if (!app) throw new Error("عنصر اصلی برنامه (#app) پیدا نشد.");
-    app.innerHTML = `<div class="loading">در حال آماده‌سازی پایگاه داده...</div>`;
-    await AcademyDB.open();
-    try { if (navigator.storage?.persist) await navigator.storage.persist(); } catch (e) { console.warn("Persistent storage request was not granted", e); }
-    app.innerHTML = `<div class="loading">در حال بررسی نسخه آفلاین...</div>`;
-    // SW must not block login screen
+    // Show login chrome immediately so the phone is not stuck on a blank loading state.
+    app.innerHTML = `<main class="content"><section class="form-card login-card login-card-compact">
+      <div class="form-logo">🏐</div>
+      <h1>آکادمی والیبال کرامتلو</h1>
+      <p class="sub">در حال آماده‌سازی...</p>
+      <p class="muted-note" style="text-align:center">نسخه ${toPersianDigits(APP_VERSION)}</p>
+    </section></main>`;
+    // DB open only — do not wait for SW / persist
     registerServiceWorker().catch(e => console.warn("SW:", e));
+    setTimeout(() => { try { navigator.storage?.persist?.(); } catch (_) {} }, 2500);
+    await AcademyDB.open();
     const users = await AcademyDB.getAll("users");
     renderLogin(!users.length ? "برای راه‌اندازی نخستین، نام کاربری zk1 و رمز مدیر را وارد کنید؛ ثبت مدیر مرکزی با تأیید مالک گوگل انجام می‌شود." : "");
   } catch (err) {
@@ -2856,45 +2860,55 @@ async function renderAttendance(host) {
   });
   const shiftEligibleOnDate = (sh, dateObj) => {
     if (!sh || !dateObj) return false;
-    if (sh.status === "inactive") return false;
     if (!shiftOccursOn(sh, dateObj)) return false;
     const course = courseById.get(Number(sh.courseId));
+    // Prefer course range, but if course is missing still allow weekday match for history.
     if (course && !courseIncludesDate(course, dateObj)) return false;
+    const day = new Date(dateObj); day.setHours(0,0,0,0);
+    const dayKey = jalaliKey(day);
+    // Soft-deleted / transferred: only before deletion day.
     if (sh.deletedAt) {
       const del = new Date(sh.deletedAt);
       if (Number.isFinite(del.getTime())) {
         del.setHours(0,0,0,0);
-        const day = new Date(dateObj); day.setHours(0,0,0,0);
         if (day >= del) return false;
       }
     }
+    // Inactive shifts remain selectable for past/today (historical), not future.
+    if (sh.status === "inactive" && dayKey > jalaliToday) return false;
     return true;
   };
   const shiftsForDateKey = (key, withRoster = true) => {
     const d = jalaliKeyToDate(key);
     if (!d) return [];
     const eligible = shifts.filter(sh => shiftEligibleOnDate(sh, d));
-    if (!withRoster) return eligible;
-    return eligible.filter(sh => {
-      const count = rosterFor(sh.id, key).length;
-      const hasSession = (sessionsByDate.get(key) || []).some(s => Number(s.shiftId) === Number(sh.id));
-      return count > 0 || hasSession;
-    }).sort((a,b)=>{
+    // Always list eligible shifts for the day (including historical inactive/deleted-before).
+    // Roster emptiness must not hide the shift from the date picker.
+    return eligible.sort((a,b)=>{
       const ageA=attendanceAgeOrder[String(a.name||"")]??99, ageB=attendanceAgeOrder[String(b.name||"")]??99;
       if(ageA!==ageB)return ageA-ageB;
       return String(a.startTime||"").localeCompare(String(b.startTime||""));
     });
   };
   const dateWindow = (() => {
-    const start = new Date(today); start.setHours(12,0,0,0); start.setDate(start.getDate() - 90);
+    // Calendar starts from the earliest course startDate among related courses (active or historical with shifts).
+    const courseStartKeys = courses
+      .map(c => parseJalaliKey(c.startDate))
+      .filter(Boolean)
+      .sort();
+    const earliestCourseStart = courseStartKeys[0] || null;
+    const termStart = earliestCourseStart ? jalaliKeyToDate(earliestCourseStart) : null;
+    const start = termStart ? new Date(termStart) : new Date(today);
+    start.setHours(12,0,0,0);
+    if (!termStart) start.setDate(start.getDate() - 120);
     const end = new Date(today); end.setHours(12,0,0,0); end.setDate(end.getDate() + 7);
     const keys = [];
     const cursor = new Date(start);
-    // Index shifts by weekday for O(1) candidate lookup
     const byWeekday = {sun:[],mon:[],tue:[],wed:[],thu:[],fri:[],sat:[]};
     shifts.forEach(sh => {
       shiftDayKeys(sh).forEach(day => { if (byWeekday[day]) byWeekday[day].push(sh); });
     });
+    const minKey = earliestCourseStart || jalaliKey(start);
     while (cursor <= end) {
       const key = jalaliKey(cursor);
       const wd = WEEKDAY_KEYS[cursor.getDay()];
@@ -2902,7 +2916,10 @@ async function renderAttendance(host) {
       if (candidates.some(sh => shiftEligibleOnDate(sh, cursor)) || sessionsByDate.has(key)) keys.push(key);
       cursor.setDate(cursor.getDate() + 1);
     }
-    sessions.forEach(sess => { if (sess?.date && !keys.includes(sess.date)) keys.push(sess.date); });
+    sessions.forEach(sess => {
+      if (!sess?.date) return;
+      if (sess.date >= minKey && !keys.includes(sess.date)) keys.push(sess.date);
+    });
     return keys.sort();
   })();
   if (!selectedAttendanceDate || !dateWindow.includes(selectedAttendanceDate)) {
