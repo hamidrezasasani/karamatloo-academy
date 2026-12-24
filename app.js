@@ -2753,7 +2753,7 @@ async function renderAttendance(host) {
   if(allDateOptions.length&&!allDateMap.has(selectedAttendanceDate)){const target=jalaliKeyToDate(selectedAttendanceDate)||today;selectedAttendanceDate=allDateOptions.slice().sort((a,b)=>Math.abs(a.date-target)-Math.abs(b.date-target))[0].key;}
   const dateKey=selectedAttendanceDate;
   const selectedDateObject=jalaliKeyToDate(dateKey);
-  const visibleShifts=activeShifts.filter(sh=>{const course=courses.find(c=>Number(c.id)===Number(sh.courseId));return !!selectedDateObject&&shiftOccursOn(sh,selectedDateObject)&&courseIncludesDate(course,selectedDateObject);});
+  const visibleShifts=activeShifts.filter(sh=>{const course=courses.find(c=>Number(c.id)===Number(sh.courseId));const hasSavedSession=sessions.some(sess=>Number(sess.shiftId)===Number(sh.id)&&sess.date===dateKey);return !!selectedDateObject&&shiftOccursOn(sh,selectedDateObject)&&(courseIncludesDate(course,selectedDateObject)||hasSavedSession);});
   if(!visibleShifts.some(sh=>Number(sh.id)===Number(selectedRosterShiftId))){const fallback=visibleShifts.find(sh=>Number(sh.id)===Number(preferredShift?.id))||visibleShifts[0];selectedRosterShiftId=fallback?Number(fallback.id):null;}
   const selected=visibleShifts.find(sh=>Number(sh.id)===Number(selectedRosterShiftId));
   const selectedCourse=selected?courses.find(c=>Number(c.id)===Number(selected.courseId)):null;
