@@ -940,3 +940,7 @@ input[data-money-input]{direction:ltr;text-align:right;font-variant-numeric:tabu
 .profile-section-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .profile-section-head h2{margin:0}
 @media(max-width:520px){.profile-section-head{align-items:center;flex-wrap:wrap}}
+
+
+/* v3.1.2 — slightly larger selected attendance date, without changing option list */
+#attendanceDate{font-size:15px!important;}
