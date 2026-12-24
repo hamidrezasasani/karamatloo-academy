@@ -936,7 +936,6 @@ input[data-money-input]{direction:ltr;text-align:right;font-variant-numeric:tabu
 .sync-conflict-diff-row small{font-size:11px;line-height:1.7;overflow-wrap:anywhere;color:var(--muted,#697789)}
 @media(min-width:620px){.sync-conflict-diff-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
-
 /* UI refinement - Settings and student workspace */
 .settings-breadcrumb{font-size:11px;color:var(--muted,#777);font-weight:500;margin:0 0 4px;}
 .settings-tabs,.management-tabs{gap:8px;}
@@ -957,3 +956,4 @@ input[data-money-input]{direction:ltr;text-align:right;font-variant-numeric:tabu
 .attendance-bulk-help,.attendance-add-actions+p.muted-note{font-size:11px;margin:6px 0;}
 .attendance-roster-filters{margin-top:8px;}
 @media(max-width:600px){.students-title-row{gap:8px}.student-title-actions .student-message-open{font-size:11px;padding:6px 8px}.student-title-actions .excel-import-icon{width:32px;height:32px}.add-student-round{width:38px;height:38px;min-width:38px}.profile-section-head{align-items:center}.management-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));}.management-tabs button{padding:10px 5px;font-size:13px;}}
+
