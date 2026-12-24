@@ -642,15 +642,22 @@ async function logAction(action, details="") {
 
 async function start() {
   try {
+    // Fail fast if #app is missing
+    if (!app) throw new Error("عنصر اصلی برنامه (#app) پیدا نشد.");
+    app.innerHTML = `<div class="loading">در حال آماده‌سازی پایگاه داده...</div>`;
     await AcademyDB.open();
     try { if (navigator.storage?.persist) await navigator.storage.persist(); } catch (e) { console.warn("Persistent storage request was not granted", e); }
-    await registerServiceWorker();
+    app.innerHTML = `<div class="loading">در حال بررسی نسخه آفلاین...</div>`;
+    // SW must not block login screen
+    registerServiceWorker().catch(e => console.warn("SW:", e));
     const users = await AcademyDB.getAll("users");
     renderLogin(!users.length ? "برای راه‌اندازی نخستین، نام کاربری zk1 و رمز مدیر را وارد کنید؛ ثبت مدیر مرکزی با تأیید مالک گوگل انجام می‌شود." : "");
   } catch (err) {
     console.error("Startup failed:", err);
     const detail = escapeHtml(err?.message || String(err));
-    app.innerHTML = `<div class="form-card"><h1>راه‌اندازی ناموفق بود</h1><p class="muted-note">${detail}</p><p class="muted-note">اگر مشکل ادامه داشت، همه تب‌های برنامه را ببندید و دوباره باز کنید. برنامه را از یک نشانی امن (HTTPS) یا localhost باز کنید.</p></div>`;
+    const root = document.getElementById("app") || document.body;
+    root.innerHTML = `<div class="form-card" style="margin:24px auto"><h1>راه‌اندازی ناموفق بود</h1><p class="muted-note">${detail}</p><p class="muted-note">کش مرورگر یا Service Worker ممکن است نسخه خراب نگه داشته باشد. از منوی مرورگر «پاک‌کردن داده‌های سایت» را بزنید یا برنامه را در حالت ناشناس باز کنید.</p><button class="primary-button" type="button" id="startupReload">تلاش دوباره</button></div>`;
+    document.getElementById("startupReload")?.addEventListener("click", () => location.reload());
   }
 }
 
@@ -4797,18 +4804,28 @@ async function registerServiceWorker() {
   if (!("serviceWorker" in navigator) || !window.isSecureContext) return false;
   try {
     const registration = await navigator.serviceWorker.register("./service-worker.js", { updateViaCache: "none" });
-    // If a new worker is being installed, wait for its lifecycle to finish.
+    // Never block app startup on SW install/activation (mobile can hang here).
+    const timeout = (ms) => new Promise(resolve => setTimeout(resolve, ms));
     const installing = registration.installing;
     if (installing) {
-      await new Promise(resolve => {
-        if (installing.state === "activated" || installing.state === "redundant") return resolve();
-        installing.addEventListener("statechange", () => {
-          if (installing.state === "activated" || installing.state === "redundant") resolve();
-        });
-      });
+      await Promise.race([
+        new Promise(resolve => {
+          if (installing.state === "activated" || installing.state === "redundant") return resolve();
+          installing.addEventListener("statechange", () => {
+            if (installing.state === "activated" || installing.state === "redundant") resolve();
+          });
+        }),
+        timeout(2500)
+      ]);
     }
-    // `ready` confirms that an active worker controls this origin's scope.
-    await navigator.serviceWorker.ready;
+    await Promise.race([
+      navigator.serviceWorker.ready.catch(() => null),
+      timeout(2500)
+    ]);
+    // Ask waiting worker to activate so users get the new app.js sooner.
+    if (registration.waiting) {
+      try { registration.waiting.postMessage({ type: "SKIP_WAITING" }); } catch (_) {}
+    }
     return true;
   } catch (e) {
     console.warn("Service worker registration failed", e);
