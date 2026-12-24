@@ -1111,3 +1111,59 @@ body{ overscroll-behavior-y:none; }
 
 /* Reduce layout jump when soft-refreshing attendance */
 .attendance-picker-panel{ min-height:120px; }
+
+/* Sticky header + stable bottom nav */
+.topbar{
+  position:sticky;
+  top:0;
+  z-index:300;
+}
+.app-shell, #app{
+  transform:none!important;
+}
+.bottom-nav{
+  position:fixed!important;
+  bottom:0!important;
+  left:0!important;
+  right:0!important;
+  transform:none!important;
+  -webkit-transform:none!important;
+}
+
+/* Calendar column alignment (shared 7-col table) */
+.jalali-cal-table{
+  direction:rtl;
+  width:100%;
+}
+.jalali-cal-weekdays,
+.jalali-cal-grid{
+  display:grid;
+  grid-template-columns:repeat(7,minmax(0,1fr));
+  gap:4px;
+  width:100%;
+  direction:rtl;
+}
+.jalali-cal-weekdays span{
+  display:grid;
+  place-items:center;
+  min-height:28px;
+  font-size:12px;
+  font-weight:800;
+  color:#3a4d66;
+}
+.jalali-cal-cell{
+  width:100%;
+  min-height:42px;
+  aspect-ratio:1;
+  box-sizing:border-box;
+}
+.cal-nav-btn{
+  width:42px;height:42px;border-radius:12px;border:0;
+  background:#1769d2;color:#fff;font-size:22px;font-weight:900;
+  display:grid;place-items:center;cursor:pointer;
+  box-shadow:0 2px 8px #1769d255;
+}
+.cal-nav-btn:active{transform:scale(.96)}
+.jalali-cal-head h3{font-size:16px;font-weight:800;margin:0;color:#123d7a}
+.profile-payment-actions{pointer-events:auto;z-index:2;position:relative}
+.icon-pay-edit,.icon-pay-delete{pointer-events:auto;position:relative;z-index:3}

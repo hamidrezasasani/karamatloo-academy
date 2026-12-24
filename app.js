@@ -2204,46 +2204,70 @@ async function renderStudentProfile(host, studentId) {
     panel.innerHTML=`<div class="profile-finance-detail-head"><strong>${title}</strong><button class="text-action" id="closeFinanceDetail">بستن</button></div><div class="record-list">${rows||`<p class="empty-state">موردی برای نمایش وجود ندارد.</p>`}</div>`;
     panel.hidden=false;panel.dataset.open=key;
     panel.querySelector("#closeFinanceDetail").addEventListener("click",()=>{panel.hidden=true;panel.innerHTML="";panel.dataset.open="";});
-    panel.querySelectorAll("[data-profile-delete-payment]").forEach(delBtn=>delBtn.addEventListener("click",async e=>{
+    // Event delegation so edit/delete always work after detail opens
+    panel.onclick = async (e) => {
+      const delBtn = e.target.closest("[data-profile-delete-payment]");
+      const editBtn = e.target.closest("[data-profile-edit-payment]");
+      if (!delBtn && !editBtn) return;
+      e.preventDefault();
       e.stopPropagation();
-      const id=Number(delBtn.dataset.profileDeletePayment);
-      const payment=await AcademyDB.get("payments",id); if(!payment)return;
-      if(!confirm(`پرداخت ${moneyLabel(payment.amount)} حذف شود؟`))return;
-      await AcademyDB.delete("payments",id);
-      await syncFirstPaymentCredits(Number(student.id));
-      await logAction("حذف پرداخت از پرونده",`${id} · ${moneyLabel(payment.amount)}`);
-      try{ if(navigator.onLine && typeof AcademyDB.syncNow==="function") await AcademyDB.syncNow(); }catch(_){}
-      await renderStudentProfile(host, Number(student.id));
-    }));
-    panel.querySelectorAll("[data-profile-edit-payment]").forEach(editBtn=>editBtn.addEventListener("click",async e=>{
-      e.stopPropagation();
-      const id=Number(editBtn.dataset.profileEditPayment);
-      const payment=await AcademyDB.get("payments",id); if(!payment)return;
-      const methods=["کارت‌به‌کارت","کارت‌خوان","نقدی","انتقال بانکی","غیر نقدی"];
-      const modal=document.createElement("div"); modal.className="attendance-modal-backdrop";
-      modal.innerHTML=`<section class="attendance-modal" role="dialog" aria-modal="true"><div class="attendance-modal-head"><h3>ویرایش پرداخت</h3><button type="button" class="icon-button" data-close aria-label="بستن">×</button></div>
-        <form id="profileEditPaymentForm">
-          <label class="field"><span>مبلغ</span><input name="amount" type="text" inputmode="numeric" data-money-input required value="${escapeHtml(String(payment.amount||""))}"></label>
-          <label class="field"><span>تاریخ</span><input name="date" required value="${escapeHtml(payment.date||jalaliKey())}" maxlength="10"></label>
-          <label class="field"><span>روش</span><select name="method">${methods.map(m=>`<option ${m===(payment.method||"")?"selected":""}>${m}</option>`).join("")}</select></label>
-          <div class="form-actions"><button class="small-primary" type="submit">ذخیره</button><button type="button" class="text-action" data-close>انصراف</button></div>
-        </form></section>`;
-      host.appendChild(modal);
-      const close=()=>modal.remove();
-      modal.querySelectorAll("[data-close]").forEach(b=>b.addEventListener("click",close));
-      modal.addEventListener("click",ev=>{if(ev.target===modal)close();});
-      modal.querySelector("#profileEditPaymentForm").addEventListener("submit",async ev=>{
-        ev.preventDefault(); const fd=new FormData(ev.currentTarget);
-        const amount=parseMoney(fd.get("amount")), date=parseJalaliKey(fd.get("date"));
-        if(!amount||amount<=0)return alert("مبلغ معتبر نیست.");
-        if(!date)return alert("تاریخ معتبر نیست.");
-        await AcademyDB.put("payments",{...payment,amount,date,method:String(fd.get("method")||""),updatedAt:new Date().toISOString()});
-        await syncFirstPaymentCredits(Number(student.id));
-        await logAction("ویرایش پرداخت از پرونده",`${id} · ${moneyLabel(amount)}`);
-        close();
+      if (delBtn) {
+        const id = Number(delBtn.getAttribute("data-profile-delete-payment"));
+        if (!id) return alert("شناسه پرداخت نامعتبر است.");
+        const payment = await AcademyDB.get("payments", id);
+        if (!payment) return alert("پرداخت پیدا نشد.");
+        if (!confirm(`پرداخت ${moneyLabel(payment.amount)} حذف شود؟`)) return;
+        try {
+          await AcademyDB.delete("payments", id);
+          await syncFirstPaymentCredits(Number(student.id));
+          await logAction("حذف پرداخت از پرونده", `${id} · ${moneyLabel(payment.amount)}`);
+        } catch (err) {
+          console.error(err);
+          return alert("حذف پرداخت انجام نشد.");
+        }
         await renderStudentProfile(host, Number(student.id));
-      });
-    }));
+        return;
+      }
+      if (editBtn) {
+        const id = Number(editBtn.getAttribute("data-profile-edit-payment"));
+        if (!id) return alert("شناسه پرداخت نامعتبر است.");
+        const payment = await AcademyDB.get("payments", id);
+        if (!payment) return alert("پرداخت پیدا نشد.");
+        const methods = ["کارت‌به‌کارت","کارت‌خوان","نقدی","انتقال بانکی","غیر نقدی"];
+        const modal = document.createElement("div");
+        modal.className = "attendance-modal-backdrop";
+        modal.style.zIndex = "3000";
+        modal.innerHTML = `<section class="attendance-modal" role="dialog" aria-modal="true"><div class="attendance-modal-head"><h3>ویرایش پرداخت</h3><button type="button" class="icon-button" data-close aria-label="بستن">×</button></div>
+          <form id="profileEditPaymentForm">
+            <label class="field"><span>مبلغ</span><input name="amount" type="text" inputmode="numeric" data-money-input required value="${escapeHtml(String(payment.amount||""))}"></label>
+            <label class="field"><span>تاریخ</span><input name="date" required value="${escapeHtml(payment.date||jalaliKey())}" maxlength="10"></label>
+            <label class="field"><span>روش</span><select name="method">${methods.map(m=>`<option ${m===(payment.method||"")?"selected":""}>${m}</option>`).join("")}</select></label>
+            <div class="form-actions"><button class="small-primary" type="submit">ذخیره</button><button type="button" class="text-action" data-close>انصراف</button></div>
+          </form></section>`;
+        document.body.appendChild(modal);
+        const close = () => modal.remove();
+        modal.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", close));
+        modal.addEventListener("click", ev => { if (ev.target === modal) close(); });
+        modal.querySelector("#profileEditPaymentForm").addEventListener("submit", async ev => {
+          ev.preventDefault();
+          const fd = new FormData(ev.currentTarget);
+          const amount = parseMoney(fd.get("amount"));
+          const date = parseJalaliKey(fd.get("date"));
+          if (!amount || amount <= 0) return alert("مبلغ معتبر نیست.");
+          if (!date) return alert("تاریخ معتبر نیست.");
+          try {
+            await AcademyDB.put("payments", { ...payment, amount, date, method: String(fd.get("method") || ""), updatedAt: new Date().toISOString() });
+            await syncFirstPaymentCredits(Number(student.id));
+            await logAction("ویرایش پرداخت از پرونده", `${id} · ${moneyLabel(amount)}`);
+          } catch (err) {
+            console.error(err);
+            return alert("ذخیره تغییرات انجام نشد.");
+          }
+          close();
+          await renderStudentProfile(host, Number(student.id));
+        });
+      }
+    };
   }));
 }
 
@@ -2821,15 +2845,21 @@ async function renderAttendance(host) {
   };
   const today = new Date();
   const jalaliToday = jalaliKey(today);
-  // A shift is usable on a date only if it occurs that weekday, the course covers the date,
-  // it has not been soft-deleted before that date, and either has roster students or a saved session.
-  const shiftActiveOnDate = (sh, dateKey, dateObj) => {
+  // Fast calendar eligibility (no roster scan). Full roster only for the selected date.
+  const courseById = new Map(courses.map(c => [Number(c.id), c]));
+  const sessionsByDate = new Map();
+  sessions.forEach(s => {
+    if (!s?.date) return;
+    const arr = sessionsByDate.get(s.date) || [];
+    arr.push(s);
+    sessionsByDate.set(s.date, arr);
+  });
+  const shiftEligibleOnDate = (sh, dateObj) => {
     if (!sh || !dateObj) return false;
     if (sh.status === "inactive") return false;
     if (!shiftOccursOn(sh, dateObj)) return false;
-    const course = courses.find(c => Number(c.id) === Number(sh.courseId));
+    const course = courseById.get(Number(sh.courseId));
     if (course && !courseIncludesDate(course, dateObj)) return false;
-    // Soft-deleted / transferred shifts: only before the deletion day (historical attendance).
     if (sh.deletedAt) {
       const del = new Date(sh.deletedAt);
       if (Number.isFinite(del.getTime())) {
@@ -2838,30 +2868,42 @@ async function renderAttendance(host) {
         if (day >= del) return false;
       }
     }
-    // New shifts: optional lower bound from createdAt only when clearly after selected day.
-    // Prefer course start already enforced above; do not block by createdAt alone.
-    const count = rosterFor(sh.id, dateKey).length;
-    const hasSession = sessions.some(s => Number(s.shiftId) === Number(sh.id) && s.date === dateKey);
-    return count > 0 || hasSession;
+    return true;
   };
-  const shiftsForDateKey = (key) => {
+  const shiftsForDateKey = (key, withRoster = true) => {
     const d = jalaliKeyToDate(key);
     if (!d) return [];
-    return shifts.filter(sh => shiftActiveOnDate(sh, key, d)).sort((a,b)=>{
+    const eligible = shifts.filter(sh => shiftEligibleOnDate(sh, d));
+    if (!withRoster) return eligible;
+    return eligible.filter(sh => {
+      const count = rosterFor(sh.id, key).length;
+      const hasSession = (sessionsByDate.get(key) || []).some(s => Number(s.shiftId) === Number(sh.id));
+      return count > 0 || hasSession;
+    }).sort((a,b)=>{
       const ageA=attendanceAgeOrder[String(a.name||"")]??99, ageB=attendanceAgeOrder[String(b.name||"")]??99;
       if(ageA!==ageB)return ageA-ageB;
       return String(a.startTime||"").localeCompare(String(b.startTime||""));
     });
   };
   const dateWindow = (() => {
-    const start = new Date(today); start.setHours(12,0,0,0); start.setDate(start.getDate() - 120);
+    const start = new Date(today); start.setHours(12,0,0,0); start.setDate(start.getDate() - 90);
     const end = new Date(today); end.setHours(12,0,0,0); end.setDate(end.getDate() + 7);
     const keys = [];
     const cursor = new Date(start);
-    while (cursor <= end) { keys.push(jalaliKey(cursor)); cursor.setDate(cursor.getDate() + 1); }
+    // Index shifts by weekday for O(1) candidate lookup
+    const byWeekday = {sun:[],mon:[],tue:[],wed:[],thu:[],fri:[],sat:[]};
+    shifts.forEach(sh => {
+      shiftDayKeys(sh).forEach(day => { if (byWeekday[day]) byWeekday[day].push(sh); });
+    });
+    while (cursor <= end) {
+      const key = jalaliKey(cursor);
+      const wd = WEEKDAY_KEYS[cursor.getDay()];
+      const candidates = byWeekday[wd] || [];
+      if (candidates.some(sh => shiftEligibleOnDate(sh, cursor)) || sessionsByDate.has(key)) keys.push(key);
+      cursor.setDate(cursor.getDate() + 1);
+    }
     sessions.forEach(sess => { if (sess?.date && !keys.includes(sess.date)) keys.push(sess.date); });
-    // Only keep dates that actually have at least one usable shift.
-    return keys.filter(k => shiftsForDateKey(k).length > 0).sort();
+    return keys.sort();
   })();
   if (!selectedAttendanceDate || !dateWindow.includes(selectedAttendanceDate)) {
     selectedAttendanceDate = dateWindow.includes(jalaliToday) ? jalaliToday : (dateWindow[dateWindow.length - 1] || jalaliToday);
@@ -3062,7 +3104,7 @@ async function renderAttendance(host) {
     let parts = localJalaliParts(viewDate);
     const modal = document.createElement("div");
     modal.className = "attendance-modal-backdrop jalali-cal-backdrop";
-    const weekdayLabels = ["ش","ی","د","س","چ","پ","ج"]; // sat..fri
+    const weekdayLabels = ["ش","ی","د","س","چ","پ","ج"]; // sat..fri (columns 0..6)
     const monthNames = ["","فروردین","اردیبهشت","خرداد","تیر","مرداد","شهریور","مهر","آبان","آذر","دی","بهمن","اسفند"];
     const daysInMonth = (y,m) => {
       const keys=[];
@@ -3079,10 +3121,11 @@ async function renderAttendance(host) {
     const paint = () => {
       const days = daysInMonth(parts.year, parts.month);
       const first = days[0]?.date;
-      // getDay: 0=Sun .. 6=Sat → shift so Saturday=0
-      const startPad = first ? (first.getDay()+1)%7 : 0;
+      // JS getDay: 0=Sun..6=Sat. Iranian week starts Saturday → column 0.
+      // Map: Sat=6→0, Sun=0→1, Mon=1→2, Tue=2→3, Wed=3→4, Thu=4→5, Fri=5→6
+      const startPad = first ? ((first.getDay() + 1) % 7) : 0;
       const cells = [];
-      for(let i=0;i<startPad;i++) cells.push(`<span class="jalali-cal-cell empty"></span>`);
+      for(let i=0;i<startPad;i++) cells.push(`<span class="jalali-cal-cell empty" aria-hidden="true"></span>`);
       for(const item of days){
         const isSelected = item.key === selectedAttendanceDate;
         const isToday = item.key === jalaliToday;
@@ -3090,15 +3133,17 @@ async function renderAttendance(host) {
         const disabled = !hasShift;
         cells.push(`<button type="button" class="jalali-cal-cell${hasShift?" has-shift":""}${isSelected?" selected":""}${isToday?" is-today":""}" data-cal-day="${item.key}" ${disabled?"disabled":""}>${toPersianDigits(item.day)}</button>`);
       }
-      modal.innerHTML = `<section class="attendance-modal jalali-cal-modal" role="dialog" aria-modal="true" aria-label="تقویم حضور">
-        <div class="attendance-modal-head">
-          <button type="button" class="icon-button" id="calPrevMonth" aria-label="ماه قبل">‹</button>
+      modal.innerHTML = `<section class="attendance-modal jalali-cal-modal" role="dialog" aria-modal="true" aria-label="تقویم حضور" dir="rtl">
+        <div class="attendance-modal-head jalali-cal-head">
+          <button type="button" class="cal-nav-btn" id="calNextMonth" aria-label="ماه بعد">‹</button>
           <h3>${monthNames[parts.month]} ${toPersianDigits(parts.year)}</h3>
-          <button type="button" class="icon-button" id="calNextMonth" aria-label="ماه بعد">›</button>
+          <button type="button" class="cal-nav-btn" id="calPrevMonth" aria-label="ماه قبل">›</button>
         </div>
-        <div class="jalali-cal-weekdays">${weekdayLabels.map(w=>`<span>${w}</span>`).join("")}</div>
-        <div class="jalali-cal-grid">${cells.join("")}</div>
-        <p class="muted-note jalali-cal-hint">روزهای رنگی دارای شیفت هستند. فقط همان‌ها قابل انتخاب‌اند.</p>
+        <div class="jalali-cal-table">
+          <div class="jalali-cal-weekdays">${weekdayLabels.map(w=>`<span>${w}</span>`).join("")}</div>
+          <div class="jalali-cal-grid">${cells.join("")}</div>
+        </div>
+        <p class="muted-note jalali-cal-hint">روزهای آبی‌رنگ شیفت دارند و قابل انتخاب‌اند.</p>
         <div class="form-actions"><button type="button" class="secondary-button" id="calClose">بستن</button></div>
       </section>`;
       modal.querySelector("#calClose").onclick = () => modal.remove();
