@@ -957,3 +957,34 @@ input[data-money-input]{direction:ltr;text-align:right;font-variant-numeric:tabu
 .attendance-roster-filters{margin-top:8px;}
 @media(max-width:600px){.students-title-row{gap:8px}.student-title-actions .student-message-open{font-size:11px;padding:6px 8px}.student-title-actions .excel-import-icon{width:32px;height:32px}.add-student-round{width:38px;height:38px;min-width:38px}.profile-section-head{align-items:center}.management-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));}.management-tabs button{padding:10px 5px;font-size:13px;}}
 
+
+/* UI refinement pack (keep APP_VERSION unchanged) */
+.settings-breadcrumb{font-size:11px;color:var(--muted,#718096);font-weight:600;margin:0 0 4px}
+.settings-page-heading h2{font-size:18px!important;margin:0}
+.users-page-heading,.management-page-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.management-tabs-prominent{background:#e7f0fb!important;border:1px solid #bfd3ef!important;border-radius:16px!important;padding:7px!important;gap:8px!important}
+.management-tabs-prominent button{min-height:50px!important;font-size:14px!important;font-weight:850!important;border-radius:12px!important}
+.management-tabs-prominent button.active{background:#d3e6ff!important;border-color:#7eafdf!important;color:#154a82!important}
+.students-title-main{display:flex;align-items:center;gap:10px;min-width:0;flex:1}
+.students-title-main h2{margin:0}
+.student-title-actions{display:flex;align-items:center;gap:6px}
+.icon-chip{border:1px solid #c9d7e8;background:#f4f8fd;color:#1d4a7a;border-radius:11px;width:38px;height:38px;min-width:38px;display:grid;place-items:center;font-size:16px;padding:0}
+.students-title-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:2px 2px 14px}
+.profile-finance-links{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}
+.profile-finance-link{border:1px solid var(--line,#e1e7ef);border-radius:13px;background:#f8fbff;padding:11px 10px;text-align:right;color:inherit;font:inherit;cursor:pointer}
+.profile-finance-link small{display:block;color:var(--muted);font-size:11px}
+.profile-finance-link strong{display:block;margin:5px 0 4px;font-size:14px}
+.profile-finance-link span{font-size:11px;color:var(--blue);font-weight:700}
+.profile-finance-detail{margin-top:10px;padding:10px;border:1px solid #dce6f2;border-radius:12px;background:#f7faff}
+.profile-finance-detail-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.profile-payment-form{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+.profile-payment-action{display:none!important}
+.selectable-record{cursor:pointer;transition:border-color .15s,background .15s}
+.selectable-record.selected{border-color:#3979c8;background:#eef5ff;box-shadow:0 0 0 1px #3979c833}
+.shift-mgmt-filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0 0 12px}
+.mgmt-floating-actions{position:fixed;z-index:2147481800;left:50%;bottom:calc(78px + env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:8px 12px;background:#ffffffed;border:1px solid #d5e0ed;border-radius:15px;box-shadow:0 5px 22px #17365f30;backdrop-filter:blur(10px)}
+.mgmt-floating-actions[hidden]{display:none!important}
+.mgmt-floating-actions .text-action{min-height:40px;padding:8px 14px;font-size:13px;font-weight:800}
+.mgmt-floating-actions .danger-action{background:#fff0ef;border:1px solid #efb6b2;color:#c62828}
+.student-contact-row .student-select-check{display:none}
+@media(max-width:520px){.shift-mgmt-filters{grid-template-columns:1fr}.profile-finance-links{grid-template-columns:1fr}.icon-chip{width:34px;height:34px;min-width:34px;font-size:14px}}
