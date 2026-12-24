@@ -868,6 +868,7 @@ input[data-money-input]{direction:ltr;text-align:right;font-variant-numeric:tabu
 }
 .sync-status-dot:active { transform: scale(.92); }
 .sync-status-dot:focus-visible { outline: 2px solid var(--primary, #2563eb); outline-offset: 3px; }
+}
 .sync-status-dot.synced { background: #16a34a; }
 .sync-status-dot.pending { background: #dc2626; }
 .sync-status-dot.syncing { background: #f59e0b; }
@@ -934,41 +935,3 @@ input[data-money-input]{direction:ltr;text-align:right;font-variant-numeric:tabu
 .sync-conflict-diff-row strong{font-size:12px}
 .sync-conflict-diff-row small{font-size:11px;line-height:1.7;overflow-wrap:anywhere;color:var(--muted,#697789)}
 @media(min-width:620px){.sync-conflict-diff-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-
-
-/* v3.1.1 — settings and student profile controls */
-.profile-section-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.profile-section-head h2{margin:0}
-@media(max-width:520px){.profile-section-head{align-items:center;flex-wrap:wrap}}
-
-
-/* v3.1.2 — slightly larger selected attendance date, without changing option list */
-#attendanceDate{font-size:15px!important;}
-
-
-/* v3.1.3 — requested settings, student, shift and attendance refinements */
-.settings-breadcrumb{margin:2px 3px 10px;color:#718096;font-size:11px;font-weight:700;line-height:1.7}
-.management-tabs{gap:9px!important;padding:7px!important;background:#edf3fa!important;border:1px solid #dce6f1!important;border-radius:16px!important}
-.management-tabs button{min-height:48px;padding:9px 10px!important;border:1px solid #d8e2ef!important;border-radius:12px!important;background:#f9fbfe!important;color:#536b86!important;font-size:13px!important;font-weight:800!important}
-.management-tabs button.active{background:#dceafe!important;border-color:#8eb4e4!important;color:#174d83!important;box-shadow:0 3px 9px #214e8018!important}
-.student-message-icon{width:42px;height:42px;border:1px solid #cbd9ea;border-radius:12px;background:#eef5ff;color:#1c5ca5;font-size:21px;font-weight:800}
-.student-contact-row{cursor:pointer;transition:background .15s,border-color .15s}
-.student-contact-row.selected{background:#eaf3ff;border-color:#76a8e3;box-shadow:inset 0 0 0 1px #76a8e3}
-.student-contact-main{pointer-events:none}
-.student-contact-main strong{font-size:15px!important}
-.student-select-check{display:none!important}
-.student-floating-actions{min-width:220px;justify-content:center}
-.management-shift-filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:10px 0}
-.management-shift-filters select{min-width:0;width:100%;border:1px solid #d8e2ef;border-radius:10px;background:#f9fbfe;padding:9px 7px;font:inherit;font-size:12px}
-.management-shift-row{cursor:pointer}
-.management-shift-row.selected{border-color:#76a8e3;background:#eef5ff;box-shadow:inset 0 0 0 1px #76a8e3}
-.management-shift-row .record-actions{display:none}
-.management-shift-floating{position:sticky;bottom:calc(78px + env(safe-area-inset-bottom));z-index:20;display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;margin:10px auto 0;padding:9px 11px;background:#ffffffed;border:1px solid #cbd9ea;border-radius:14px;box-shadow:0 5px 20px #17365f24;backdrop-filter:blur(8px)}
-.management-shift-floating[hidden]{display:none!important}
-.management-shift-floating span{font-size:12px;font-weight:800;color:#294563}
-.attendance-picker-panel{display:grid;gap:7px}
-.attendance-picker-panel .field{margin:0!important}
-.attendance-picker-panel .date-session-select-label{order:0}
-.attendance-picker-panel .attendance-shift-dropdown{order:1}
-.attendance-picker-panel .date-session-select{font-size:15px!important}
-@media(max-width:520px){.management-shift-filters{grid-template-columns:1fr 1fr}.management-shift-filters select{font-size:11px;padding:8px 5px}.management-tabs button{font-size:12px!important;min-height:46px;padding:8px 5px!important}}
