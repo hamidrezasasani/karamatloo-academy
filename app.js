@@ -2748,6 +2748,7 @@ async function renderAttendance(host) {
   const allDateMap = new Map();
   activeShifts.forEach(sh=>{const course=courses.find(c=>Number(c.id)===Number(sh.courseId));generateShiftDateOptions(sh,course,sessions).forEach(opt=>{if(!allDateMap.has(opt.key))allDateMap.set(opt.key,opt);});});
   const allDateOptions=[...allDateMap.values()].sort((a,b)=>a.date-b.date);
+  if(!allDateOptions.length){const fallbackDate=selectedAttendanceDate||jalaliToday;allDateOptions.push({key:fallbackDate,date:jalaliKeyToDate(fallbackDate)||today,label:formatAttendanceDateLabel(fallbackDate)});}
   if(!selectedAttendanceDate){const c=preferredShift?courses.find(x=>Number(x.id)===Number(preferredShift.courseId)):null;selectedAttendanceDate=preferredShift?nearestShiftDate(preferredShift,c,sessions,null):jalaliToday;}
   if(allDateOptions.length&&!allDateMap.has(selectedAttendanceDate)){const target=jalaliKeyToDate(selectedAttendanceDate)||today;selectedAttendanceDate=allDateOptions.slice().sort((a,b)=>Math.abs(a.date-target)-Math.abs(b.date-target))[0].key;}
   const dateKey=selectedAttendanceDate;
@@ -2839,8 +2840,8 @@ async function renderAttendance(host) {
   }).join("")}</div>` : `<p class="empty-state">هنوز هنرجویی در این جلسه وجود ندارد. می‌توانید هنرجو یا مهمان اضافه کنید.</p>`;
   const sessionControlsHtml = session?.status === "cancelled"
     ? `<div class="form-error">این جلسه لغو شده است و برای آن غیبت ثبت نمی‌شود.</div><button class="secondary-button" id="reopenSession">بازگشایی جلسه</button>`
-    : `<div class="form-actions attendance-actions"><button class="secondary-button" id="cancelThisSession">لغو این جلسه</button></div><p class="muted-note attendance-bulk-help">برای ثبت گروهی، هنرجویان موردنظر را انتخاب کنید؛ سپس از نوار پایین وضعیت همه افراد انتخاب‌شده را یکجا ثبت کنید.</p>
-       <div class="form-actions attendance-add-actions"><button class="secondary-button" id="addNewStudentAttendance">＋ ثبت هنرجوی جدید</button><button class="secondary-button" id="addGuestOrMakeupAttendance">＋ افزودن هنرجو (مهمان / جبرانی)</button></div>
+    : `<div class="form-actions attendance-actions"><button class="secondary-button" id="cancelThisSession">لغو این جلسه</button></div><p class="muted-note attendance-bulk-help">هنرجویان را انتخاب کنید و وضعیتشان را یکجا ثبت کنید.</p>
+       <div class="form-actions attendance-add-actions"><button class="secondary-button" id="addNewStudentAttendance">＋ هنرجوی جدید</button><button class="secondary-button" id="addGuestOrMakeupAttendance">＋ مهمان / جبرانی</button></div>
        <p class="muted-note">هنرجوی جدید ابتدا باید در پرونده اصلی ثبت و سپس در دوره و شیفت موردنظر ثبت‌نام شود. برای مهمان یا جبرانی، هنرجو از فهرست پرونده‌های موجود انتخاب می‌شود.</p>${attendeesHtml}`;
   const selectedHtml = selected ? `<section class="panel">
     <div class="roster-heading"><div><h2>${escapeHtml(labelFor(selected))}</h2><p class="muted-note">${toPersianDigits(escapeHtml(dateKey))} · ${escapeHtml(selectedCourse?.name||"دوره نامشخص")} · ${escapeHtml(selectedVenue?.name||"سالن نامشخص")}</p></div><span class="roster-count">${toPersianDigits(attendees.length)} نفر</span></div>${hasNotStartedStudents?`<div class="form-error attendance-start-warning">این تاریخ پیش از اولین شیفت مجاز برای بعضی هنرجویان است؛ حضور و غیاب آن‌ها تا رسیدن اولین شیفت پس از تاریخ شروع کلاس‌ها فعال نمی‌شود.</div>`:""}${sessionControlsHtml}</section>`
