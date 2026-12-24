@@ -1624,7 +1624,6 @@ async function renderStudents(host) {
     return ids.size;
   };
   host.innerHTML = `
-    <div class="settings-breadcrumb">تنظیمات ← هنرجویان</div>
     <div class="students-title-row">
       <h2>هنرجویان</h2>
       <div class="student-title-actions"><button type="button" class="student-message-icon" id="openStudentMessaging" aria-label="پیامک گروهی" title="پیامک گروهی">✉</button><button type="button" class="excel-import-icon" id="studentExcelImportBtn" aria-label="ورود هنرجویان از Excel" title="ورود هنرجویان از Excel"><span>▦</span><small>Excel</small></button><button class="add-student-round" id="addStudentBtn" aria-label="ثبت هنرجوی جدید">＋</button></div>
@@ -4203,66 +4202,6 @@ async function renderUsers(host) {
     </form><p class="muted-note">توجه: در این مرحله حساب «همکار» فقط به بخش مدیریت حساب‌ها دسترسی ندارد؛ سایر بخش‌های عملیاتی مانند حضور و غیاب و امور مالی در دسترس اوست. محدودکردن دقیق‌تر دسترسی‌ها باید جداگانه تنظیم شود.</p></section>
     <section class="panel"><h2>حساب‌های موجود</h2><div class="record-list">${users.map(u=>`<div class="record-row"><div><strong>${escapeHtml(u.displayName||u.username)}</strong><small>${escapeHtml(u.username)} · ${u.role==="admin"?"مدیر":"همکار"} · ${u.active===false?"غیرفعال":"فعال"}</small></div>${u.id===currentUser.id?`<span class="muted-note">حساب فعلی</span>`:`<button class="secondary-button" data-toggle-user="${u.id}">${u.active===false?"فعال‌سازی":"غیرفعال‌سازی"}</button>`}</div>`).join("")}</div><p class="muted-note">برای جلوگیری از قفل‌شدن برنامه، حساب مدیر فعلی را نمی‌توان از همین صفحه غیرفعال کرد. حساب‌های فعلی هنگام ادغام فایل پشتیبان حفظ می‌شوند.</p></section>`;
   host.querySelector("#usersBack").onclick=()=>{if(currentPage==="settings"){settingsTab="students";renderApp();}else{currentPage="home";renderApp();}};
-  host.querySelector("#beginOwnerManagerAuth").addEventListener("click", async () => {
-    const selectedId = Number(host.querySelector("#centralManagerSelect").value);
-    let selected = users.find(u => Number(u.id) === selectedId && u.active !== false);
-    const area = host.querySelector("#ownerGoogleAuthArea");
-    const statusNode = host.querySelector("#ownerGoogleStatus");
-    const googleButton = host.querySelector("#ownerGoogleButton");
-    if (!selected) { statusNode.textContent = "یک حساب فعال انتخاب کنید."; area.hidden = false; return; }
-    if (!selected.uid) {
-      selected = { ...selected, uid: (globalThis.crypto && crypto.randomUUID) ? crypto.randomUUID() : "u-" + Date.now().toString(36) + Math.random().toString(36).slice(2) };
-      await AcademyDB.put("users", selected);
-    }
-    if (!selected.salt || !selected.hash) { statusNode.textContent = "اطلاعات هش‌شده این حساب کامل نیست؛ حساب را حذف نکنید."; area.hidden = false; return; }
-    area.hidden = false; statusNode.textContent = "در حال آماده‌سازی ورود امن گوگل..."; googleButton.innerHTML = "";
-    try {
-      const currentStatus = await AcademyDB.getManagerAuthStatus();
-      const ownerAction = currentStatus.configured ? "ownerChange" : "ownerBootstrap";
-      const ownerChallenge = await AcademyDB.createOwnerChallenge(ownerAction);
-      await ensureGoogleIdentityScript();
-      google.accounts.id.initialize({
-        client_id: GOOGLE_OAUTH_CLIENT_ID,
-        nonce: ownerChallenge.nonce,
-        auto_select: false,
-        callback: async response => {
-          try {
-            if (!response?.credential) throw new Error("توکن ورود گوگل دریافت نشد.");
-            statusNode.textContent = "در حال تأیید مالک در سرور...";
-            const result = await AcademyDB.ownerSetManager(ownerAction, response.credential, selected, ownerChallenge.challengeId);
-            selected = { ...selected, role: "admin", active: true };
-            await AcademyDB.put("users", selected);
-            await AcademyDB.clearManagerSession();
-            if (Number(currentUser?.id) === Number(selected.id)) {
-              currentUser = selected;
-              try {
-                const managerSession = await AcademyDB.managerLogin(selected);
-                managerAuthRetryAt = 0;
-                managerAuthStatusMessage = managerSession.syncApiEnabled
-                  ? "حساب مدیر مرکزی با تأیید مالک ثبت شد؛ نشست امن و API همگام‌سازی فعال است."
-                  : "حساب مدیر مرکزی با تأیید مالک ثبت شد؛ نشست امن برقرار است اما API همگام‌سازی فعلاً خاموش است.";
-                statusNode.textContent = `مدیر مرکزی ${selected.username} ثبت شد؛ ${Number(result.sessionsRevoked || 0)} نشست قبلی لغو شد.`;
-                renderApp();
-                startAutomaticSync();
-              } catch (loginError) {
-                managerAuthStatusMessage = "مدیر مرکزی ثبت شد؛ برای ایجاد نشست جدید دوباره با حساب مدیر وارد شوید.";
-                statusNode.textContent = managerAuthStatusMessage;
-              }
-            } else {
-              statusNode.textContent = `مدیر مرکزی ${selected.username} ثبت شد؛ نشست‌های قبلی لغو شدند. اکنون باید با حساب مدیر جدید وارد شوید.`;
-              currentUser = null;
-              managerAuthRetryAt = 0;
-              setTimeout(() => renderLogin("مدیر مرکزی تغییر کرد؛ با حساب مدیر جدید وارد شوید."), 900);
-            }
-          } catch (error) {
-            statusNode.textContent = `ثبت مدیر انجام نشد: ${error?.message || error}`;
-          }
-        }
-      });
-      google.accounts.id.renderButton(googleButton, { theme: "outline", size: "large", text: "continue_with", shape: "rectangular", locale: "fa" });
-      statusNode.textContent = "دکمه ورود گوگل آماده است؛ فقط با حساب مالک سیستم ادامه دهید.";
-    } catch (error) { statusNode.textContent = error.message || String(error); }
-  });
   host.querySelector("#toggleNewUserForm").addEventListener("click",()=>{const form=host.querySelector("#newUserForm");form.hidden=!form.hidden;host.querySelector("#toggleNewUserForm").textContent=form.hidden?"＋ افزودن حساب":"بستن فرم";if(!form.hidden)form.scrollIntoView({behavior:"smooth",block:"start"});});
   host.querySelector("#newUserForm").addEventListener("submit", async event=>{
     event.preventDefault(); const form=event.currentTarget, data=new FormData(form); const username=String(data.get("username")||"").trim().toLowerCase(); const error=host.querySelector("#userFormError");
@@ -4285,7 +4224,6 @@ async function renderCourses(host) {
   const daysList = [["sat","شنبه"],["sun","یکشنبه"],["mon","دوشنبه"],["tue","سه‌شنبه"],["wed","چهارشنبه"],["thu","پنجشنبه"],["fri","جمعه"]];
 
   host.innerHTML = `
-    <div class="settings-breadcrumb">تنظیمات ← دوره‌ها، سالن‌ها و شیفت‌ها</div>
     <div class="page-heading"><div><h2>دوره‌ها، سالن‌ها و شیفت‌ها</h2><div class="muted-note">${toPersianDigits(activeCourses)} دوره · ${toPersianDigits(venues.length)} سالن · ${toPersianDigits(shifts.length)} شیفت</div></div><button class="back-button" id="backHome">بازگشت</button></div>
     <div class="management-tabs" role="tablist"><button type="button" class="${academyManagementTab==="courses"?"active":""}" data-management-tab="courses">دوره‌ها</button><button type="button" class="${academyManagementTab==="venues"?"active":""}" data-management-tab="venues">سالن‌ها</button><button type="button" class="${academyManagementTab==="shifts"?"active":""}" data-management-tab="shifts">شیفت‌ها</button></div>
     <div class="management-tab-panel" data-management-panel="courses" ${academyManagementTab!=="courses"?"hidden":""}>
