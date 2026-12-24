@@ -2770,6 +2770,38 @@ async function renderAttendance(host) {
   };
   const today = new Date();
   const jalaliToday = jalaliKey(today);
+  // A shift is usable on a date only if it occurs that weekday, the course covers the date,
+  // it has not been soft-deleted before that date, and either has roster students or a saved session.
+  const shiftActiveOnDate = (sh, dateKey, dateObj) => {
+    if (!sh || !dateObj) return false;
+    if (sh.status === "inactive") return false;
+    if (!shiftOccursOn(sh, dateObj)) return false;
+    const course = courses.find(c => Number(c.id) === Number(sh.courseId));
+    if (course && !courseIncludesDate(course, dateObj)) return false;
+    // Soft-deleted / transferred shifts: only before the deletion day (historical attendance).
+    if (sh.deletedAt) {
+      const del = new Date(sh.deletedAt);
+      if (Number.isFinite(del.getTime())) {
+        del.setHours(0,0,0,0);
+        const day = new Date(dateObj); day.setHours(0,0,0,0);
+        if (day >= del) return false;
+      }
+    }
+    // New shifts: optional lower bound from createdAt only when clearly after selected day.
+    // Prefer course start already enforced above; do not block by createdAt alone.
+    const count = rosterFor(sh.id, dateKey).length;
+    const hasSession = sessions.some(s => Number(s.shiftId) === Number(sh.id) && s.date === dateKey);
+    return count > 0 || hasSession;
+  };
+  const shiftsForDateKey = (key) => {
+    const d = jalaliKeyToDate(key);
+    if (!d) return [];
+    return shifts.filter(sh => shiftActiveOnDate(sh, key, d)).sort((a,b)=>{
+      const ageA=attendanceAgeOrder[String(a.name||"")]??99, ageB=attendanceAgeOrder[String(b.name||"")]??99;
+      if(ageA!==ageB)return ageA-ageB;
+      return String(a.startTime||"").localeCompare(String(b.startTime||""));
+    });
+  };
   const dateWindow = (() => {
     const start = new Date(today); start.setHours(12,0,0,0); start.setDate(start.getDate() - 120);
     const end = new Date(today); end.setHours(12,0,0,0); end.setDate(end.getDate() + 7);
@@ -2777,27 +2809,15 @@ async function renderAttendance(host) {
     const cursor = new Date(start);
     while (cursor <= end) { keys.push(jalaliKey(cursor)); cursor.setDate(cursor.getDate() + 1); }
     sessions.forEach(sess => { if (sess?.date && !keys.includes(sess.date)) keys.push(sess.date); });
-    return keys.sort();
+    // Only keep dates that actually have at least one usable shift.
+    return keys.filter(k => shiftsForDateKey(k).length > 0).sort();
   })();
   if (!selectedAttendanceDate || !dateWindow.includes(selectedAttendanceDate)) {
     selectedAttendanceDate = dateWindow.includes(jalaliToday) ? jalaliToday : (dateWindow[dateWindow.length - 1] || jalaliToday);
   }
   const dateKey = selectedAttendanceDate;
   const dateObj = jalaliKeyToDate(dateKey);
-  const shiftsForSelectedDate = (() => {
-    if (!dateObj) return [];
-    return shifts.filter(sh => {
-      if (sh.status === "inactive") return false;
-      if (!shiftOccursOn(sh, dateObj)) return false;
-      const count = rosterFor(sh.id, dateKey).length;
-      const hasSession = sessions.some(s => Number(s.shiftId) === Number(sh.id) && s.date === dateKey);
-      return count > 0 || hasSession;
-    }).sort((a,b)=>{
-      const ageA=attendanceAgeOrder[String(a.name||"")]??99, ageB=attendanceAgeOrder[String(b.name||"")]??99;
-      if(ageA!==ageB)return ageA-ageB;
-      return String(a.startTime||"").localeCompare(String(b.startTime||""));
-    });
-  })();
+  const shiftsForSelectedDate = shiftsForDateKey(dateKey);
   if (selectedRosterShiftId && !shiftsForSelectedDate.some(sh => Number(sh.id) === Number(selectedRosterShiftId))) {
     selectedRosterShiftId = null;
   }
@@ -4375,7 +4395,7 @@ async function renderCourses(host) {
   const daysList = [["sat","شنبه"],["sun","یکشنبه"],["mon","دوشنبه"],["tue","سه‌شنبه"],["wed","چهارشنبه"],["thu","پنجشنبه"],["fri","جمعه"]];
 
   host.innerHTML = `
-    <div class="page-heading management-page-heading"><div><p class="settings-breadcrumb">تنظیمات › دوره‌ها و شیفت‌ها</p><div class="muted-note">${toPersianDigits(activeCourses)} دوره · ${toPersianDigits(venues.length)} سالن · ${toPersianDigits(shifts.length)} شیفت</div></div></div>
+    <p class="muted-note management-counts">${toPersianDigits(activeCourses)} دوره · ${toPersianDigits(venues.length)} سالن · ${toPersianDigits(shifts.length)} شیفت</p>
     <div class="management-tabs management-tabs-prominent" role="tablist"><button type="button" class="${academyManagementTab==="courses"?"active":""}" data-management-tab="courses">دوره‌ها</button><button type="button" class="${academyManagementTab==="venues"?"active":""}" data-management-tab="venues">سالن‌ها</button><button type="button" class="${academyManagementTab==="shifts"?"active":""}" data-management-tab="shifts">شیفت‌ها</button></div>
     <div class="management-tab-panel" data-management-panel="courses" ${academyManagementTab!=="courses"?"hidden":""}>
     <section class="panel">
@@ -4442,21 +4462,48 @@ async function renderCourses(host) {
     </div>
     </div>`;
 
-  // Compact management: show only records until the add button is pressed.
-  for (const [key, formId, label] of [["courses","courseForm","دوره"],["venues","venueForm","سالن"],["shifts","shiftForm","شیفت"]]) {
-    const form=host.querySelector(`#${formId}`); const section=form?.closest("section.panel");
-    if(!form||!section)continue;
-    const heading=section.querySelector("h2");
-    const add=document.createElement("button"); add.type="button"; add.className="add-record-round"; add.textContent="＋ افزودن"; add.setAttribute("aria-label",`افزودن ${label}`);
-    heading?.insertAdjacentElement("afterend",add); form.hidden=academyManagementFormOpen!==key; add.textContent=form.hidden?`＋ افزودن ${label}`:"بستن فرم";
-    add.addEventListener("click",()=>{form.hidden=!form.hidden;academyManagementFormOpen=form.hidden?"":key;add.textContent=form.hidden?`＋ افزودن ${label}`:"بستن فرم";if(!form.hidden)form.scrollIntoView({behavior:"smooth",block:"start"});});
-    section.querySelectorAll(".cancel-edit").forEach(btn=>btn.addEventListener("click",()=>{form.hidden=true;academyManagementFormOpen="";add.textContent=`＋ افزودن ${label}`;}));
-  }
-  // Place each list inside its matching tab (forms and lists stay together).
-  for (const [heading, key] of [["دوره‌های ثبت‌شده","courses"],["سالن‌های ثبت‌شده","venues"],["شیفت‌های ثبت‌شده","shifts"]]) {
-    const listPanel=[...host.querySelectorAll(".management-tab-panel section.panel")].find(section=>section.querySelector("h2")?.textContent.trim()===heading);
+  // Forms stay hidden until + on the list heading is pressed; + sits next to list title.
+  for (const [key, formId, label, listHeading] of [
+    ["courses","courseForm","دوره","دوره‌های ثبت‌شده"],
+    ["venues","venueForm","سالن","سالن‌های ثبت‌شده"],
+    ["shifts","shiftForm","شیفت","شیفت‌های ثبت‌شده"]
+  ]) {
+    const form=host.querySelector(`#${formId}`);
+    const formSection=form?.closest("section.panel");
+    if(!form||!formSection)continue;
+    formSection.hidden = academyManagementFormOpen!==key;
+    form.hidden = false;
+    // move form section after list for cleaner order once we place lists
+    const listPanel=[...host.querySelectorAll(".management-tab-panel section.panel")].find(section=>section.querySelector("h2")?.textContent.trim()===listHeading);
     const target=host.querySelector(`[data-management-panel="${key}"]`);
-    if(listPanel && target && !target.contains(listPanel)) target.appendChild(listPanel);
+    if(listPanel && target){
+      if(!target.contains(listPanel)) target.appendChild(listPanel);
+      // list first, form below
+      target.appendChild(listPanel);
+      target.appendChild(formSection);
+      const head=listPanel.querySelector("h2");
+      if(head && !listPanel.querySelector(".add-record-round")){
+        const wrap=document.createElement("div");
+        wrap.className="profile-section-head list-heading-row";
+        head.replaceWith(wrap);
+        wrap.appendChild(head);
+        const add=document.createElement("button");
+        add.type="button"; add.className="add-record-round"; add.textContent="＋";
+        add.setAttribute("aria-label",`افزودن ${label}`);
+        wrap.appendChild(add);
+        add.addEventListener("click",()=>{
+          formSection.hidden=!formSection.hidden;
+          academyManagementFormOpen=formSection.hidden?"":key;
+          if(!formSection.hidden){
+            formSection.scrollIntoView({behavior:"smooth",block:"start"});
+            host.querySelector(`#${formId.replace("Form","FormTitle")}`)?.scrollIntoView({behavior:"smooth",block:"nearest"});
+          }
+        });
+      }
+    }
+    formSection.querySelectorAll(".cancel-edit").forEach(btn=>btn.addEventListener("click",()=>{
+      formSection.hidden=true; academyManagementFormOpen="";
+    }));
   }
   host.querySelectorAll("[data-management-tab]").forEach(tab=>tab.addEventListener("click",()=>{const key=tab.dataset.managementTab;academyManagementTab=key;academyManagementNotice="";academyManagementNoticeType="";host.querySelectorAll("[data-management-tab]").forEach(x=>x.classList.toggle("active",x===tab));host.querySelectorAll("[data-management-panel]").forEach(panel=>panel.hidden=panel.dataset.managementPanel!==key);}));
   ["courseForm","venueForm","shiftForm"].forEach((id)=>{const form=host.querySelector(`#${id}`);form.addEventListener("input",()=>{academyManagementNotice="";const note=host.querySelector(`#${id.replace("Form","SaveNote")}`);if(note)note.textContent="";});form.addEventListener("change",()=>{academyManagementNotice="";const note=host.querySelector(`#${id.replace("Form","SaveNote")}`);if(note)note.textContent="";});});
@@ -4473,7 +4520,7 @@ async function renderCourses(host) {
   shiftForm.elements.startTime.addEventListener("change",()=>{if(!shiftForm.elements.endTime.value)endTimeManuallyChanged=false;});
   shiftForm.querySelector("#shiftCancel").addEventListener("click",()=>{endTimeManuallyChanged=false;});
 
-  host.querySelector("#backHome").addEventListener("click",()=>{if(currentPage==="settings"){settingsTab="students";renderApp();}else{currentPage="home";renderApp();}});
+  host.querySelector("#backHome")?.addEventListener("click",()=>{if(currentPage==="settings"){settingsTab="students";renderApp();}else{currentPage="home";renderApp();}});
 
   function resetForm(formId, titleId, submitId, title, submitText, cancelId) {
     const form=host.querySelector(`#${formId}`); form.reset(); form.elements.recordId.value="";

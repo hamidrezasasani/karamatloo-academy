@@ -988,3 +988,18 @@ input[data-money-input]{direction:ltr;text-align:right;font-variant-numeric:tabu
 .mgmt-floating-actions .danger-action{background:#fff0ef;border:1px solid #efb6b2;color:#c62828}
 .student-contact-row .student-select-check{display:none}
 @media(max-width:520px){.shift-mgmt-filters{grid-template-columns:1fr}.profile-finance-links{grid-template-columns:1fr}.icon-chip{width:34px;height:34px;min-width:34px;font-size:14px}}
+
+/* Fix: list heading + button, bold date select, hide redundant form chrome */
+.list-heading-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.list-heading-row h2{margin:0}
+.management-counts{margin:0 2px 10px;font-size:12px}
+.attendance-picker-panel #attendanceDate,
+.date-session-select{
+  font-weight:800!important;
+  background:linear-gradient(135deg,#edf5ff 0%,#dceaff 100%)!important;
+  border:1px solid #9bbce5!important;
+  color:#17365f!important;
+}
+.attendance-picker-panel .attendance-shift-dropdown select{
+  font-weight:800!important;
+}
