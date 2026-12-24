@@ -787,7 +787,7 @@ input[data-money-input]{direction:ltr;text-align:right;font-variant-numeric:tabu
 
 
 /* Version 2.52.1 — calmer typography and clearer mobile navigation */
-.topbar-user-actions.account-menu-wrap{position:relative}
+.topbar-user-actions .account-menu-wrap{position:relative}
 .logout-action-proxy{display:none!important}
 .account-dropdown{position:absolute;z-index:10000;top:calc(100% + 9px);inset-inline-end:0;width:min(245px,calc(100vw - 28px));padding:9px;background:#fff;border:1px solid #dce5f0;border-radius:15px;box-shadow:0 12px 32px #17365f24;display:flex;flex-direction:column;gap:5px}
 .account-dropdown[hidden]{display:none!important}
@@ -852,16 +852,22 @@ input[data-money-input]{direction:ltr;text-align:right;font-variant-numeric:tabu
 
 /* دایره وضعیت همگام‌سازی */
 .sync-status-dot {
-  width: 12px;
-  height: 12px;
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
   border-radius: 50%;
-  border: none;
+  border: 2px solid rgba(255,255,255,.9);
   padding: 0;
-  margin: 0 6px;
+  margin: 0 3px;
   cursor: pointer;
   background: #9ca3af;
-  transition: background 0.3s;
+  box-shadow: 0 0 0 1px rgba(15,23,42,.16);
+  transition: background 0.3s, transform 0.15s;
   display: inline-block;
+  flex: 0 0 16px;
+}
+.sync-status-dot:active { transform: scale(.92); }
+.sync-status-dot:focus-visible { outline: 2px solid var(--primary, #2563eb); outline-offset: 3px; }
 }
 .sync-status-dot.synced { background: #16a34a; }
 .sync-status-dot.pending { background: #dc2626; }

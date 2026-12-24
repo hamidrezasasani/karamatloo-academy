@@ -38,11 +38,17 @@ if(typeof MutationObserver!=="undefined"){
   window.visualViewport?.addEventListener("scroll", update);
 })();
 
-const APP_VERSION = "3.0.10";
+const APP_VERSION = "3.1.0";
 window.KARAMATLOO_APP_VERSION = APP_VERSION;
+/** نسل داده عملیاتی. با تغییر این مقدار، دستگاه‌های نسخه جدید یک‌بار داده محلی ناسازگار را کنار می‌گذارند و Snapshot سرور را می‌گیرند. */
+const DATA_GENERATION = 3;
+window.KARAMATLOO_DATA_GENERATION = DATA_GENERATION;
 const GOOGLE_OAUTH_CLIENT_ID = "754511057778-kkh9ovhb6k6pbegake3se73cprqscvmq.apps.googleusercontent.com";
 const GOOGLE_DRIVE_BACKUP_FOLDER_ID = "1dxy2TthJ3qjdgQyc3b0MaCKi0XlzG5w4";
 let managerAuthStatusMessage = "";
+/** وضعیت مهاجرت نسل: null = آماده؛ در غیر این صورت 'checking' | 'wiping' | 'waiting_server' | 'applying' | 'error' */
+let generationMigrationState = null;
+let generationMigrationMessage = "";
 
 // ===== Google Drive Auto Backup (GIS OAuth) =====
 let googleTokenClient = null;
@@ -267,6 +273,12 @@ async function saveCurrentManagerPhotoToDrive({quiet=false}={}) {
 
 const app = document.getElementById("app");
 let currentUser = null;
+
+function getCurrentUser() {
+  return currentUser;
+}
+window.getCurrentUser = getCurrentUser;
+
 let currentPage = "home";
 let selectedRosterShiftId = null;
 let selectedAttendanceDate = null;
@@ -680,7 +692,183 @@ let automaticSyncBusy = false;
 let automaticSyncListenersReady = false;
 let managerAuthRetryAt = 0;
 
+
+/**
+ * بررسی نسل داده محلی. اگر با DATA_GENERATION فعلی یکی نباشد،
+ * داده عملیاتی محلی کنار گذاشته می‌شود و دستگاه باید Snapshot سرور را دریافت کند.
+ * تا پایان موفق مهاجرت، برنامه در حالت عملیاتی فعال نمی‌شود.
+ */
+async function getLocalDataGeneration() {
+  try {
+    const v = await AcademyDB.getSyncMeta("dataGeneration");
+    return v == null ? null : Number(v);
+  } catch (_) {
+    return null;
+  }
+}
+
+async function setLocalDataGeneration(gen) {
+  await AcademyDB.setSyncMeta("dataGeneration", Number(gen));
+}
+
+function renderGenerationMigrationScreen() {
+  const state = generationMigrationState || "checking";
+  const msg = generationMigrationMessage || "در حال آماده‌سازی نسل جدید اطلاعات...";
+  const canRetry = state === "error" || state === "waiting_server";
+  app.innerHTML = `
+    <main class="content">
+      <section class="form-card login-card" style="max-width:420px;margin:2rem auto;">
+        <img class="login-logo" src="icons/academy-logo.png" alt="لوگوی آکادمی">
+        <h1>نسل جدید برنامه</h1>
+        <p class="muted-note">نسخه ${toPersianDigits(APP_VERSION)} · نسل داده ${toPersianDigits(DATA_GENERATION)}</p>
+        <p id="generationMigrationStatus">${escapeHtml(msg)}</p>
+        <p class="muted-note">تا دریافت کامل و اعتبارسنجی اطلاعات از سرور، برنامه با داده قدیمی یا ناقص فعال نمی‌شود. حساب مدیران حفظ می‌شود.</p>
+        ${canRetry ? `<button type="button" class="primary-button" id="retryGenerationMigration">تلاش دوباره</button>` : `<div class="muted-note">لطفاً اتصال اینترنت را برقرار نگه دارید...</div>`}
+      </section>
+    </main>`;
+  document.getElementById("retryGenerationMigration")?.addEventListener("click", () => {
+    void ensureDataGenerationReady(true);
+  });
+}
+
+
+
+
+async function ensureDataGenerationReady(forceRetry = false) {
+  if (
+    generationMigrationState === "applying" ||
+    generationMigrationState === "checking" ||
+    generationMigrationState === "wiping"
+  ) {
+    return false;
+  }
+
+  const localGen = await getLocalDataGeneration();
+
+  if (localGen === DATA_GENERATION && !forceRetry) {
+    generationMigrationState = null;
+    generationMigrationMessage = "";
+    return true;
+  }
+
+  if (!currentUser || currentUser.role !== "admin") {
+    generationMigrationState = "error";
+    generationMigrationMessage =
+      "برای دریافت اطلاعات مرجع باید با حساب مدیر وارد شوید.";
+    renderGenerationMigrationScreen();
+    return false;
+  }
+
+  if (!navigator.onLine) {
+    generationMigrationState = "waiting_server";
+    generationMigrationMessage =
+      "برای دریافت اطلاعات مرجع اتصال اینترنت لازم است.";
+    renderGenerationMigrationScreen();
+    return false;
+  }
+
+  try {
+    // نگهداری کاربر مدیر در حافظه پیش از پاک‌سازی
+    const migrationUser = currentUser;
+
+    generationMigrationState = "checking";
+    generationMigrationMessage = "در حال تأیید هویت مدیر...";
+    renderGenerationMigrationScreen();
+
+    // اطمینان از وجود نشست معتبر پیش از پاک‌سازی
+    let managerSession = await AcademyDB.getManagerSession();
+
+    if (
+      managerSession &&
+      String(managerSession.managerId) !== String(migrationUser.uid)
+    ) {
+      await AcademyDB.clearManagerSession();
+      managerSession = null;
+    }
+
+    if (!managerSession) {
+      managerSession = await AcademyDB.managerLogin(migrationUser);
+    }
+
+    if (
+      !managerSession ||
+      String(managerSession.managerId) !== String(migrationUser.uid)
+    ) {
+      throw new Error("نشست معتبر مدیر ایجاد نشد.");
+    }
+
+    generationMigrationState = "applying";
+    generationMigrationMessage =
+      "در حال متوقف‌کردن همگام‌سازی...";
+    renderGenerationMigrationScreen();
+
+    
+
+    generationMigrationState = "wiping";
+    generationMigrationMessage =
+      "در حال پاک‌سازی اطلاعات قدیمی دستگاه...";
+    renderGenerationMigrationScreen();
+
+    // ابتدا پاک‌سازی کامل اطلاعات عملیاتی دستگاه
+    await AcademyDB.clearForNewGeneration();
+
+    generationMigrationState = "applying";
+    generationMigrationMessage =
+      "در حال دریافت اطلاعات مرجع از سرور...";
+    renderGenerationMigrationScreen();
+
+    // سپس دریافت Snapshot با کاربر حفظ‌شده در حافظه
+    const snapshot = await AcademyDB.getFullSnapshot(migrationUser);
+
+    if (
+      !snapshot ||
+      typeof snapshot !== "object" ||
+      !snapshot.stores
+    ) {
+      throw new Error("اطلاعات دریافتی از سرور معتبر نیست.");
+    }
+
+    generationMigrationMessage =
+      "در حال نصب اطلاعات مرجع...";
+    renderGenerationMigrationScreen();
+
+    const installed = await AcademyDB.installGenerationSnapshot(
+      snapshot,
+      DATA_GENERATION
+    );
+
+    if (!installed || installed.installed !== true) {
+      throw new Error("نصب اطلاعات مرجع تأیید نشد.");
+    }
+
+    generationMigrationState = null;
+    generationMigrationMessage = "";
+
+    managerAuthStatusMessage =
+      `اطلاعات مرجع نسل ${DATA_GENERATION} با موفقیت دریافت شد.`;
+
+    renderApp();
+    return true;
+
+  } catch (error) {
+    console.error("Generation migration failed:", error);
+
+    generationMigrationState = "error";
+    generationMigrationMessage =
+      "دریافت اطلاعات مرجع انجام نشد: " +
+      String(error?.message || error);
+
+    renderGenerationMigrationScreen();
+    return false;
+  }
+}
+
+
+
+
+
 async function runAutomaticSync() {
+  if (generationMigrationState) return; // تا پایان مهاجرت نسل، همگام‌سازی عادی اجرا نشود
   if (automaticSyncBusy || !currentUser || currentUser.role !== "admin" || !navigator.onLine) return;
   automaticSyncBusy = true;
   try {
@@ -734,10 +922,10 @@ async function runAutomaticSync() {
   } catch (error) {
     console.warn("Automatic sync deferred; local changes remain queued.", error);
     const statusNode = document.querySelector("#syncStatus");
-    if (statusNode) statusNode.textContent = `همگام‌سازی خودکار فعلاً انجام نشد؛ اطلاعات محلی محفوظ است و دوباره تلاش می‌شود. ${String(error?.message || error)}`;
+   if (statusNode) statusNode.textContent = `همگام‌سازی خودکار فعلاً انجام نشد؛ پس از آماده‌شدن برنامه دوباره تلاش می‌شود. ${String(error?.message || error)}`;
     window.dispatchEvent(new CustomEvent("academy-sync-error", { detail: { message: String(error?.message || error) } }));
     updateSyncStatusDot();
-  } finally { automaticSyncBusy = false; }
+  } finally { automaticSyncBusy = false; updateSyncStatusDot(); }
 }
 async function startAutomaticSync() {
   if (!currentUser || currentUser.role !== "admin") return;
@@ -747,7 +935,10 @@ async function startAutomaticSync() {
   runAutomaticSync();
   if (!automaticSyncListenersReady) {
     window.addEventListener("online", runAutomaticSync);
+    window.addEventListener("online", updateSyncStatusDot);
+    window.addEventListener("offline", updateSyncStatusDot);
     window.addEventListener("focus", runAutomaticSync);
+    window.addEventListener("focus", updateSyncStatusDot);
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") runAutomaticSync();
     });
@@ -814,7 +1005,14 @@ function renderLogin(message="", error="") {
         ? "این دستگاه هنوز نشست معتبر مدیر مرکزی ندارد؛ ورود محلی برقرار است."
         : "این حساب فقط دسترسی محلی دارد؛ همگام‌سازی آنلاین برای مدیر مرکزی است.";
 
-      // نمایش فوری برنامه پس از تأیید رمز محلی
+      // نسل داده را قبل از فعال‌سازی عملیاتی بررسی کن
+      const genReady = await ensureDataGenerationReady();
+      if (!genReady) {
+        // صفحه مهاجرت نمایش داده شده؛ همگام‌سازی عادی را فعلاً شروع نکن
+        return;
+      }
+
+      // نمایش فوری برنامه پس از تأیید رمز محلی و سازگاری نسل
       renderApp();
 
       // ثبت گزارش و پشتیبان‌گیری در پس‌زمینه
@@ -887,9 +1085,14 @@ function enhanceJalaliDateInputs(root=document){
 async function updateSyncStatusDot() {
   const dot = document.getElementById("syncStatusDot");
   if (!dot) return;
+  if (automaticSyncBusy) {
+    dot.className = "sync-status-dot syncing";
+    dot.title = "در حال همگام‌سازی؛ برای مشاهده جزئیات کلیک کنید";
+    return;
+  }
   if (!navigator.onLine) {
     dot.className = "sync-status-dot offline";
-    dot.title = "آفلاین — تغییرات محلی ذخیره می‌شوند";
+    dot.title = "آفلاین — تغییرات محلی ذخیره می‌شوند؛ برای مشاهده جزئیات کلیک کنید";
     return;
   }
   try {
@@ -899,18 +1102,22 @@ async function updateSyncStatusDot() {
     const blocked = Number(queue.blocked || 0);
     if (pending === 0 && conflict === 0 && blocked === 0) {
       dot.className = "sync-status-dot synced";
-      dot.title = "همه چیز به‌روز است";
+      dot.title = "همه چیز به‌روز است؛ برای مشاهده آمار کلیک کنید";
     } else {
       dot.className = "sync-status-dot pending";
-      dot.title = `در انتظار: ${pending} · تعارض: ${conflict} · متوقف: ${blocked}`;
+      dot.title = `در انتظار: ${pending} · تعارض: ${conflict} · متوقف: ${blocked}؛ برای مشاهده جزئیات کلیک کنید`;
     }
   } catch (e) {
     dot.className = "sync-status-dot offline";
+    dot.title = "خواندن وضعیت همگام‌سازی ممکن نشد؛ برای مشاهده جزئیات کلیک کنید";
   }
 }
 
 function renderApp(restoreScrollY = null) {
-  
+  if (generationMigrationState) {
+    renderGenerationMigrationScreen();
+    return;
+  }
 
   app.innerHTML = `
     <header class="topbar">
@@ -919,7 +1126,7 @@ function renderApp(restoreScrollY = null) {
           <img class="brand-mark-img" src="icons/academy-logo.png" alt="لوگوی آکادمی والیبال کرامتلو">
           <div><h1>آکادمی والیبال کرامتلو</h1><p>نسخه ${toPersianDigits(APP_VERSION)}</p></div>
         </div>
-        <div class="topbar-user-actions account-menu-wrap"><input type="file" id="headerUserPhotoInput" accept="image/*" hidden><button type="button" class="header-user-photo" id="headerUserPhoto" aria-label="حساب کاربری" aria-expanded="false">${currentUser?.photoDataUrl&&String(currentUser.photoDataUrl).startsWith("data:image/")?`<img src="${currentUser.photoDataUrl}" alt="">`:`<span>${escapeHtml((currentUser?.displayName||currentUser?.username||"ک").trim().slice(0,1))}</span>`}</button><div class="account-dropdown" id="accountDropdown" hidden><div class="account-dropdown-head"><strong>${escapeHtml(currentUser?.displayName||currentUser?.username||"مدیر")}</strong><small>${escapeHtml(currentUser?.username||"")} · ${currentUser?.role==="admin"?"مدیر":"کاربر"}</small></div><button type="button" data-account-action="profile">عملیات حساب کاربری</button><button type="button" data-account-action="photo">تغییر تصویر حساب</button>${currentUser?.photoDataUrl?`<button type="button" data-account-action="savePhotoToDrive">${currentUser.photoDriveFileId&&!currentUser.photoDriveSyncPending?"به‌روزرسانی تصویر در Google Drive":"ذخیره تصویر در Google Drive"}</button>`:""}<button type="button" data-account-action="logout" class="account-logout">خروج از برنامه</button></div><button class="logout-action-proxy" id="logoutBtn" type="button" aria-hidden="true" tabindex="-1"></button></div>
+        <div class="topbar-user-actions"><button type="button" class="sync-status-dot offline" id="syncStatusDot" aria-label="وضعیت همگام‌سازی" title="در حال بررسی وضعیت همگام‌سازی"></button><div class="account-menu-wrap"><input type="file" id="headerUserPhotoInput" accept="image/*" hidden><button type="button" class="header-user-photo" id="headerUserPhoto" aria-label="حساب کاربری" aria-expanded="false">${currentUser?.photoDataUrl&&String(currentUser.photoDataUrl).startsWith("data:image/")?`<img src="${currentUser.photoDataUrl}" alt="">`:`<span>${escapeHtml((currentUser?.displayName||currentUser?.username||"ک").trim().slice(0,1))}</span>`}</button><div class="account-dropdown" id="accountDropdown" hidden><div class="account-dropdown-head"><strong>${escapeHtml(currentUser?.displayName||currentUser?.username||"مدیر")}</strong><small>${escapeHtml(currentUser?.username||"")} · ${currentUser?.role==="admin"?"مدیر":"کاربر"}</small></div><button type="button" data-account-action="profile">عملیات حساب کاربری</button><button type="button" data-account-action="photo">تغییر تصویر حساب</button>${currentUser?.photoDataUrl?`<button type="button" data-account-action="savePhotoToDrive">${currentUser.photoDriveFileId&&!currentUser.photoDriveSyncPending?"به‌روزرسانی تصویر در Google Drive":"ذخیره تصویر در Google Drive"}</button>`:""}<button type="button" data-account-action="logout" class="account-logout">خروج از برنامه</button></div><button class="logout-action-proxy" id="logoutBtn" type="button" aria-hidden="true" tabindex="-1"></button></div></div>
       </div>
     </header>
     <main class="content" id="pageContent"></main>
@@ -927,6 +1134,9 @@ function renderApp(restoreScrollY = null) {
     <nav class="bottom-nav" aria-label="منوی اصلی">
       ${navItems.map(n => `<button class="nav-item ${(currentPage===n.id||(currentPage==="messaging"&&n.id==="students"))?"active":""}" data-page="${n.id}"><span class="nav-icon">${n.icon}</span>${n.label}</button>`).join("")}
     </nav>`;
+  const syncStatusDot=document.getElementById("syncStatusDot");
+  syncStatusDot?.addEventListener("click",()=>{currentPage="syncStatus";renderApp();});
+  updateSyncStatusDot();
   const fontScaleKey="karamatloo-font-scale";
   let fontScale=Math.min(130,Math.max(85,Number(localStorage.getItem(fontScaleKey)||100)));
   const applyFontScale=()=>{app.style.setProperty("--ui-font-scale",String(fontScale/100));localStorage.setItem(fontScaleKey,String(fontScale));};
@@ -992,37 +1202,104 @@ async function removePreStartTuitionCharges(enrollment, firstClassDate, chargeRo
   return obsolete.length;
 }
 
+function tuitionEnrollmentWindow(enrollment, shifts, courses) {
+  const course=courses.find(c=>Number(c.id)===Number(enrollment.courseId));
+  const firstClassDate=enrollment.billingStartDate || enrollmentFirstClassDate(enrollment,shifts,courses);
+  const startMonth=jalaliDateMonth(firstClassDate);
+  if(!startMonth)return null;
+  let endMonth=(enrollment.status==="ended"||enrollment.status==="inactive")?jalaliDateMonth(enrollment.endDate):null;
+  if(enrollment.status==="inactive"&&endMonth)endMonth=shiftJalaliMonth(endMonth,-1);
+  const courseEndMonth=jalaliDateMonth(course?.endDate);
+  if(courseEndMonth&&(!endMonth||courseEndMonth<endMonth))endMonth=courseEndMonth;
+  return {startMonth,endMonth,firstClassDate,course};
+}
+function tuitionEnrollmentForMonth(enrollments,shifts,courses,month) {
+  const candidates=[];
+  for(const enrollment of enrollments){
+    if(enrollment.feePeriod==="session")continue;
+    const window=tuitionEnrollmentWindow(enrollment,shifts,courses);
+    if(!window||window.startMonth>month||(window.endMonth&&window.endMonth<month))continue;
+    candidates.push({enrollment,window});
+  }
+  // One monthly fee per student/course. When same-course transfers created
+  // multiple historical enrollment rows, use the latest eligible row only.
+  candidates.sort((a,b)=>String(b.window.firstClassDate||"").localeCompare(String(a.window.firstClassDate||""))||Number(b.enrollment.id)-Number(a.enrollment.id));
+  return candidates[0]||null;
+}
+function hasTuitionChargeForStudentCourseMonth(charges,studentId,courseId,month) {
+  return charges.some(charge=>Number(charge.studentId)===Number(studentId)
+    &&Number(charge.courseId)===Number(courseId)
+    &&String(charge.month||"")===String(month)
+    &&["first-month","monthly"].includes(String(charge.kind||"")));
+}
+function duplicateMonthlyTuitionChargeGroups(charges) {
+  const groups=new Map();
+  for(const charge of charges){
+    if(!["first-month","monthly"].includes(String(charge.kind||"")))continue;
+    const key=`${Number(charge.studentId)}:${Number(charge.courseId)}:${String(charge.month||"")}`;
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push(charge);
+  }
+  return [...groups.values()].filter(group=>group.length>1
+    &&group.every(charge=>Number(charge.amount||0)===Number(group[0].amount||0)));
+}
+async function removeDuplicateMonthlyTuitionCharges(charges) {
+  const groups=duplicateMonthlyTuitionChargeGroups(charges);
+  if(!groups.length)return {removed:0,updatedPayments:0};
+  const payments=await AcademyDB.getAll("payments");
+  let removed=0,updatedPayments=0;
+  for(const group of groups){
+    // Keep the oldest invoice ID as the canonical debt record. Repoint payments
+    // before deleting duplicate invoices so no payment record is orphaned.
+    group.sort((a,b)=>Number(a.id)-Number(b.id));
+    const keeper=group[0];
+    for(const duplicate of group.slice(1)){
+      for(const payment of payments.filter(item=>Number(item.chargeId)===Number(duplicate.id))){
+        await AcademyDB.put("payments",{...payment,chargeId:Number(keeper.id),updatedAt:new Date().toISOString(),deduplicatedFromChargeId:Number(duplicate.id)});
+        updatedPayments++;
+      }
+      await AcademyDB.delete("financeCharges",duplicate.id);
+      removed++;
+    }
+  }
+  if(removed&&typeof logAction==="function"){
+    await logAction("حذف صورتحساب‌های تکراری شهریه",`${removed} صورتحساب تکراری حذف شد؛ ${updatedPayments} پرداخت به صورتحساب اصلی منتقل شد.`);
+  }
+  return {removed,updatedPayments};
+}
 async function ensureMonthlyTuitionCharges() {
-  const [enrollments, shifts, courses, existingCharges] = await Promise.all([
+  const [enrollments, shifts, courses, loadedCharges] = await Promise.all([
     AcademyDB.getAll("enrollments"), AcademyDB.getAll("shifts"), AcademyDB.getAll("courses"), AcademyDB.getAll("financeCharges")
   ]);
+  // Repair only unambiguous exact-amount duplicates. Different-amount records
+  // are left untouched for review; payment records are retained and relinked.
+  await removeDuplicateMonthlyTuitionCharges(loadedCharges);
+  const existingCharges=(await AcademyDB.getAll("financeCharges"));
   const currentMonth=jalaliMonthKey();
-  const existingKeys=new Set(existingCharges.filter(c=>c.enrollmentId!=null).map(c=>`${Number(c.enrollmentId)}:${String(c.month||"")}`));
-  let created=0;
-  for(const en of enrollments){
-    if(en.feePeriod==="session") continue;
-    const firstClassDate=en.billingStartDate || enrollmentFirstClassDate(en,shifts,courses);
-    const startMonth=jalaliDateMonth(firstClassDate);
-    if(!startMonth)continue;
-    await removePreStartTuitionCharges(en,firstClassDate,existingCharges);
-    if(startMonth>currentMonth)continue;
-    let endMonth=(en.status==="ended"||en.status==="inactive")?jalaliDateMonth(en.endDate):null;
-    if(en.status==="inactive"&&endMonth)endMonth=shiftJalaliMonth(endMonth,-1);
-    const courseEndMonth=jalaliDateMonth(courses.find(c=>Number(c.id)===Number(en.courseId))?.endDate);
-    if(courseEndMonth && (!endMonth || courseEndMonth<endMonth)) endMonth=courseEndMonth;
-    let month=startMonth,guard=0;
-    while(month<=currentMonth&&(!endMonth||month<=endMonth)&&guard++<180){
-      const key=`${Number(en.id)}:${month}`;
-      if(!existingKeys.has(key)){
-        const first=month===startMonth;
-        const amount=Number(first&&en.firstMonthFee!==undefined&&en.firstMonthFee!==null&&en.firstMonthFee!==""?en.firstMonthFee:en.monthlyFee);
-        if(Number.isFinite(amount)&&amount>=0){
-          await AcademyDB.add("financeCharges",{studentId:Number(en.studentId),enrollmentId:Number(en.id),courseId:Number(en.courseId),month,amount,kind:first?"first-month":"monthly",description:first?"شهریه ماه اول":"شهریه ماهانه",createdAt:new Date().toISOString(),createdBy:currentUser?.username||""});
-          existingKeys.add(key);created++;
-        }
-      }
+  const groups=new Map();
+  for(const enrollment of enrollments){
+    if(enrollment.feePeriod==="session")continue;
+    const window=tuitionEnrollmentWindow(enrollment,shifts,courses);
+    if(!window||window.startMonth>currentMonth)continue;
+    let month=window.startMonth,guard=0;
+    while(month<=currentMonth&&(!window.endMonth||month<=window.endMonth)&&guard++<180){
+      const key=`${Number(enrollment.studentId)}:${Number(enrollment.courseId)}:${month}`;
+      if(!groups.has(key))groups.set(key,{studentId:Number(enrollment.studentId),courseId:Number(enrollment.courseId),month});
       month=shiftJalaliMonth(month,1);
     }
+  }
+  let created=0;
+  for(const group of groups.values()){
+    if(hasTuitionChargeForStudentCourseMonth(existingCharges,group.studentId,group.courseId,group.month))continue;
+    const selected=tuitionEnrollmentForMonth(enrollments.filter(en=>Number(en.studentId)===group.studentId&&Number(en.courseId)===group.courseId),shifts,courses,group.month);
+    if(!selected)continue;
+    const {enrollment,window}=selected;
+    const first=group.month===window.startMonth;
+    const amount=Number(first&&enrollment.firstMonthFee!==undefined&&enrollment.firstMonthFee!==null&&enrollment.firstMonthFee!==""?enrollment.firstMonthFee:enrollment.monthlyFee);
+    if(!Number.isFinite(amount)||amount<0)continue;
+    const record={studentId:group.studentId,enrollmentId:Number(enrollment.id),courseId:group.courseId,month:group.month,amount,kind:first?"first-month":"monthly",description:first?"شهریه ماه اول":"شهریه ماهانه",createdAt:new Date().toISOString(),createdBy:currentUser?.username||""};
+    await AcademyDB.add("financeCharges",record);
+    existingCharges.push(record);created++;
   }
   return created;
 }
@@ -1778,34 +2055,9 @@ async function renderStudentProfile(host, studentId) {
   const venueById=new Map(venues.map(x=>[Number(x.id),x])), sessionById=new Map(sessions.map(x=>[Number(x.id),x]));
   const studentEnrollments=enrollments.filter(x=>Number(x.studentId)===Number(student.id)).sort((a,b)=>String(b.startDate||"").localeCompare(String(a.startDate||"")));
   const activeEnrollments=studentEnrollments.filter(en=>isEnrollmentActive(en));
-  // Ensure monthly tuition invoices exist when the student profile is opened.
-  // Session-based charges are still created from attendance and are not affected here.
-  const currentProfileMonth=jalaliMonthKey();
-  for(const en of studentEnrollments){
-    if(en.feePeriod==="session") continue;
-    const firstClassDate=enrollmentFirstClassDate(en,shifts,courses);
-    const startMonth=jalaliDateMonth(firstClassDate);
-    if(!startMonth) continue;
-    await removePreStartTuitionCharges(en,firstClassDate,charges);
-    if(startMonth>currentProfileMonth) continue;
-    let endMonth=(en.status==="ended"||en.status==="inactive")?jalaliDateMonth(en.endDate):null;
-    if(en.status==="inactive"&&endMonth)endMonth=shiftJalaliMonth(endMonth,-1);
-    const courseEndMonth=jalaliDateMonth(courseById.get(Number(en.courseId))?.endDate);
-    if(courseEndMonth && (!endMonth || courseEndMonth<endMonth)) endMonth=courseEndMonth;
-    let month=startMonth, guard=0;
-    while(month<=currentProfileMonth && (!endMonth || month<=endMonth) && guard++<180){
-      const exists=charges.some(c=>Number(c.enrollmentId)===Number(en.id)&&String(c.month)===month);
-      if(!exists){
-        const firstMonth=month===startMonth;
-        const amount=Number(firstMonth && en.firstMonthFee!==undefined && en.firstMonthFee!==null && en.firstMonthFee!=="" ? en.firstMonthFee : en.monthlyFee);
-        if(Number.isFinite(amount)&&amount>=0){
-          const record={studentId:Number(en.studentId),enrollmentId:Number(en.id),courseId:Number(en.courseId),month,amount,kind:firstMonth?"first-month":"monthly",description:firstMonth?"شهریه ماه اول":"شهریه ماهانه",createdAt:new Date().toISOString(),createdBy:currentUser?.username||""};
-          record.id=await AcademyDB.add("financeCharges",record); charges.push(record);
-        }
-      }
-      month=shiftJalaliMonth(month,1);
-    }
-  }
+  // Monthly tuition generation is centralized in renderPage/ensureMonthlyTuitionCharges.
+  // Do not generate invoices again per enrollment here: historical same-course
+  // transfers can have multiple enrollment rows for one student and month.
   const studentCharges=charges.filter(x=>Number(x.studentId)===Number(student.id)).sort((a,b)=>chargeChronologyKey(a).localeCompare(chargeChronologyKey(b)) || Number(a.id)-Number(b.id));
   const studentPayments=payments.filter(x=>Number(x.studentId)===Number(student.id));
   const paymentByCharge=allocateStudentPayments(studentCharges,studentPayments);
@@ -3075,25 +3327,25 @@ async function renderFinance(host) {
       const allEnrollments=await AcademyDB.getAll("enrollments");
       const [allShiftsForFinance,allCoursesForFinance]=await Promise.all([AcademyDB.getAll("shifts"),AcademyDB.getAll("courses")]);
       let created=0, skipped=0;
-      for (const en of allEnrollments) {
-        if(en.feePeriod==="session"){skipped++;continue;}
-        if (financeStudentFilterId && Number(en.studentId)!==Number(financeStudentFilterId)) continue;
-        const firstClassDate=enrollmentFirstClassDate(en,allShiftsForFinance,allCoursesForFinance);
-        if(firstClassDate) await removePreStartTuitionCharges(en,firstClassDate,allCharges);
-        const startMonth=jalaliDateMonth(firstClassDate) || financeStartMonth;
-        if (startMonth>selectedMonth || (firstClassDate===null && enrollmentShiftIds(en).length>0 && allShiftsForFinance.some(sh=>enrollmentShiftIds(en).includes(Number(sh.id))))) { skipped++; continue; }
-        if (en.status==="ended"||en.status==="inactive") {
-          let endMonth=jalaliDateMonth(en.endDate);
-          if(en.status==="inactive"&&endMonth)endMonth=shiftJalaliMonth(endMonth,-1);
-          if (!endMonth || endMonth<selectedMonth) { skipped++; continue; }
-        }
-        if (allCharges.some(c=>Number(c.enrollmentId)===Number(en.id)&&c.month===selectedMonth)) { skipped++; continue; }
-        const isFirstMonth=selectedMonth===startMonth;
-        const amount=Number(isFirstMonth && en.firstMonthFee!==undefined && en.firstMonthFee!==null && en.firstMonthFee!=="" ? en.firstMonthFee : en.monthlyFee);
-        if (!Number.isFinite(amount)||amount<0) { skipped++; continue; }
-        const course=courseById.get(Number(en.courseId));
-        const record={studentId:Number(en.studentId),enrollmentId:Number(en.id),courseId:Number(en.courseId),month:selectedMonth,amount,kind:isFirstMonth?"first-month":"monthly",description:isFirstMonth?"شهریه توافقی ماه اول":"شهریه ماهانه",createdAt:new Date().toISOString(),createdBy:currentUser?.username||""};
-        await AcademyDB.add("financeCharges",record); allCharges.push(record); created++;
+      const groupKeys=new Set();
+      for(const en of allEnrollments){
+        if(en.feePeriod==="session") { skipped++; continue; }
+        if(financeStudentFilterId&&Number(en.studentId)!==Number(financeStudentFilterId))continue;
+        const window=tuitionEnrollmentWindow(en,allShiftsForFinance,allCoursesForFinance);
+        if(!window||window.startMonth>selectedMonth||(window.endMonth&&window.endMonth<selectedMonth)){skipped++;continue;}
+        groupKeys.add(`${Number(en.studentId)}:${Number(en.courseId)}`);
+      }
+      for(const key of groupKeys){
+        const [studentId,courseId]=key.split(":").map(Number);
+        if(hasTuitionChargeForStudentCourseMonth(allCharges,studentId,courseId,selectedMonth)){skipped++;continue;}
+        const selected=tuitionEnrollmentForMonth(allEnrollments.filter(en=>Number(en.studentId)===studentId&&Number(en.courseId)===courseId),allShiftsForFinance,allCoursesForFinance,selectedMonth);
+        if(!selected){skipped++;continue;}
+        const {enrollment,window}=selected;
+        const isFirstMonth=selectedMonth===window.startMonth;
+        const amount=Number(isFirstMonth&&enrollment.firstMonthFee!==undefined&&enrollment.firstMonthFee!==null&&enrollment.firstMonthFee!==""?enrollment.firstMonthFee:enrollment.monthlyFee);
+        if(!Number.isFinite(amount)||amount<0){skipped++;continue;}
+        const record={studentId, enrollmentId:Number(enrollment.id), courseId, month:selectedMonth, amount, kind:isFirstMonth?"first-month":"monthly", description:isFirstMonth?"شهریه توافقی ماه اول":"شهریه ماهانه", createdAt:new Date().toISOString(), createdBy:currentUser?.username||""};
+        await AcademyDB.add("financeCharges",record);allCharges.push(record);created++;
       }
       await logAction("ایجاد صورتحساب شهریه ماه",`${selectedMonth} · ${created} صورتحساب`);
       status.textContent=`${toPersianDigits(created)} صورتحساب جدید ایجاد شد؛ ${toPersianDigits(skipped)} مورد تکراری یا خارج از بازه نادیده گرفته شد.`;
@@ -3714,6 +3966,7 @@ async function renderBackup(host) {
     } finally {
       automaticSyncBusy = false;
       syncRunButton.disabled = false;
+      updateSyncStatusDot();
     }
   });
   host.querySelector("#clearAllAcademyData")?.addEventListener("click",async()=>{

@@ -5,6 +5,8 @@ const AcademyDB = (() => {
   const DEFAULT_SYNC_ENDPOINT = "https://script.google.com/macros/s/AKfycby0m3545EE6UnXxCX31hkbajmqX5zz2nbEICddtzItELQGueMru0v1T7XVAGvmV_Q1e2Q/exec";
   let dbPromise;
   let volatileManagerSession = null;
+  let generationMigrationLock = false;
+  let activeSyncPromise = null;
 
   function makeUid() {
     if (globalThis.crypto && typeof crypto.randomUUID === "function") return crypto.randomUUID();
@@ -276,8 +278,10 @@ const AcademyDB = (() => {
   function makeEventId() { return makeUid(); }
 
   function enqueueInTransaction(tx, storeName, record, operation) {
+    if (generationMigrationLock) return;
     if (!SYNCABLE_STORES.has(storeName) || !record || !record.uid) return;
     if (storeName === "settings" && LOCAL_ONLY_SETTINGS.has(String(record.key || ""))) return;
+
     const payload = { ...record };
     const relations = RELATIONS[storeName] || {};
     const refFields = Object.entries(relations).filter(([field]) => record[field] != null);
@@ -285,40 +289,105 @@ const AcademyDB = (() => {
     const pending = refFields.length + (shiftIds ? Math.max(1, shiftIds.length) : 0);
     const refs = {};
     let relationFailed = false;
+
     const finish = () => {
+      if (generationMigrationLock) return;
+
       payload._syncRefs = refs;
       const blocked = relationFailed && operation === "upsert";
-      const addEvent = () => tx.objectStore("syncOutbox").add({
-        eventId: makeEventId(), store: storeName, uid: String(record.uid), operation,
-        baseVersion: Number(record._syncVersion) || 0, payload,
-        status: blocked ? "blocked" : "pending", lastError: blocked ? "local_relation_uid_missing" : "",
-        createdAt: new Date().toISOString(), attempts: 0
-      });
-      if (blocked) { addEvent(); return; }
-      const priorReq = tx.objectStore("syncOutbox").index("storeUid").getAll([storeName, String(record.uid)]);
-      priorReq.onsuccess = () => {
-        (priorReq.result || []).forEach(row => {
-          if (row.status === "blocked") { row.status = "superseded"; row.supersededAt = new Date().toISOString(); tx.objectStore("syncOutbox").put(row); }
+
+      const addEvent = () => {
+        if (generationMigrationLock) return;
+
+        tx.objectStore("syncOutbox").add({
+          eventId: makeEventId(),
+          store: storeName,
+          uid: String(record.uid),
+          operation,
+          baseVersion: Number(record._syncVersion) || 0,
+          payload,
+          status: blocked ? "blocked" : "pending",
+          lastError: blocked ? "local_relation_uid_missing" : "",
+          createdAt: new Date().toISOString(),
+          attempts: 0
         });
+      };
+
+      if (blocked) {
+        addEvent();
+        return;
+      }
+
+      const priorReq = tx.objectStore("syncOutbox")
+        .index("storeUid")
+        .getAll([storeName, String(record.uid)]);
+
+      priorReq.onsuccess = () => {
+        if (generationMigrationLock) return;
+
+        (priorReq.result || []).forEach(row => {
+          if (row.status === "blocked") {
+            row.status = "superseded";
+            row.supersededAt = new Date().toISOString();
+            tx.objectStore("syncOutbox").put(row);
+          }
+        });
+
         addEvent();
       };
-      priorReq.onerror = () => { try { tx.abort(); } catch (_) {} };
+
+      priorReq.onerror = () => {
+        try { tx.abort(); } catch (_) {}
+      };
     };
-    if (!pending) { finish(); return; }
+
+    if (!pending) {
+      finish();
+      return;
+    }
+
     let completed = 0;
-    const done = () => { completed++; if (completed === pending) finish(); };
+
+    const done = () => {
+      completed++;
+      if (completed === pending) finish();
+    };
+
     for (const [field, targetStore] of refFields) {
       const req = tx.objectStore(targetStore).get(record[field]);
-      req.onsuccess = () => { refs[field] = req.result?.uid ? String(req.result.uid) : null; if (!refs[field]) relationFailed = true; done(); };
-      req.onerror = () => { refs[field] = null; relationFailed = true; done(); };
+
+      req.onsuccess = () => {
+        refs[field] = req.result?.uid ? String(req.result.uid) : null;
+        if (!refs[field]) relationFailed = true;
+        done();
+      };
+
+      req.onerror = () => {
+        refs[field] = null;
+        relationFailed = true;
+        done();
+      };
     }
+
     if (shiftIds) {
       refs.shiftIds = [];
+
       if (!shiftIds.length) done();
+
       shiftIds.forEach((id, index) => {
         const req = tx.objectStore("shifts").get(id);
-        req.onsuccess = () => { refs.shiftIds[index] = req.result?.uid ? String(req.result.uid) : null; if (!refs.shiftIds[index]) relationFailed = true; done(); };
-        req.onerror = () => { refs.shiftIds[index] = null; relationFailed = true; done(); };
+
+        req.onsuccess = () => {
+          refs.shiftIds[index] = req.result?.uid ? String(req.result.uid) : null;
+          if (!refs.shiftIds[index]) relationFailed = true;
+          done();
+        };
+
+        req.onerror = () => {
+          refs.shiftIds[index] = null;
+          relationFailed = true;
+          done();
+        };
       });
     }
   }
@@ -709,39 +778,24 @@ const AcademyDB = (() => {
       let tx;
       try { tx = db.transaction(stores, "readwrite"); }
       catch (error) { reject(error); return; }
-	  
-let activeEvent = null;
 
-globalThis.__ACADEMY_SYNC_DIAG__ = [];
+      let activeEvent = null;
+      globalThis.__ACADEMY_SYNC_DIAG__ = [];
 
-tx.addEventListener("error", (errorEvent) => {
-  const failedRequest = errorEvent.target;
-
-  globalThis.__ACADEMY_SYNC_DIAG__.push({
-    time: new Date().toISOString(),
-
-    store: activeEvent?.store || null,
-    uid: activeEvent?.uid || null,
-    seq: activeEvent?.seq || null,
-
-    requestStore:
-      failedRequest?.source?.name ||
-      failedRequest?.source?.objectStore?.name ||
-      null,
-
-    requestErrorName:
-      failedRequest?.error?.name || null,
-
-    requestErrorMessage:
-      failedRequest?.error?.message || null,
-
-    transactionErrorName:
-      tx.error?.name || null,
-
-    transactionErrorMessage:
-      tx.error?.message || null
-  });
-});
+      tx.addEventListener("error", (errorEvent) => {
+        const failedRequest = errorEvent.target;
+        globalThis.__ACADEMY_SYNC_DIAG__.push({
+          time: new Date().toISOString(),
+          store: activeEvent?.store || null,
+          uid: activeEvent?.uid || null,
+          seq: activeEvent?.seq || null,
+          requestStore: failedRequest?.source?.name || failedRequest?.source?.objectStore?.name || null,
+          requestErrorName: failedRequest?.error?.name || null,
+          requestErrorMessage: failedRequest?.error?.message || null,
+          transactionErrorName: tx.error?.name || null,
+          transactionErrorMessage: tx.error?.message || null
+        });
+      });
 
       const meta = tx.objectStore("syncMeta");
       const outbox = tx.objectStore("syncOutbox");
@@ -763,7 +817,7 @@ tx.addEventListener("error", (errorEvent) => {
             return;
           }
           const event = events[index++];
-		  activeEvent = event;
+          activeEvent = event;
           if (!event || !Number.isSafeInteger(Number(event.seq)) || Number(event.seq) <= cursor ||
               !Number.isSafeInteger(Number(event.recordVersion)) || Number(event.recordVersion) < 0 ||
               !SYNCABLE_STORES.has(event.store) || !event.uid || !["upsert", "delete"].includes(event.operation)) {
@@ -776,13 +830,11 @@ tx.addEventListener("error", (errorEvent) => {
           allReq.onerror = () => abortWith("خواندن اطلاعات محلی برای اعمال تغییر ناموفق بود.");
           allReq.onsuccess = () => {
             const rows = allReq.result;
-           const current =
-  rows.find(row => String(row.uid) === String(event.uid)) ||
-  (
-    event.store === "settings" && event.payload?.key != null
-      ? rows.find(row => String(row.key) === String(event.payload.key))
-      : undefined
-  );
+            const current =
+              rows.find(row => String(row.uid) === String(event.uid)) ||
+              (event.store === "settings" && event.payload?.key != null
+                ? rows.find(row => String(row.key) === String(event.payload.key))
+                : undefined);
             if (current && Number(current._syncVersion || 0) >= Number(event.recordVersion || 0)) return next();
             const pendingReq = outbox.index("storeUid").getAll([event.store, String(event.uid)]);
             pendingReq.onerror = () => abortWith("خواندن صف تغییرات محلی ناموفق بود.");
@@ -851,37 +903,21 @@ tx.addEventListener("error", (errorEvent) => {
                 record._syncVersion = Number(event.recordVersion) || 0;
                 record._syncUpdatedAt = event.modifiedAt || source._syncUpdatedAt || source.updatedAt || source.createdAt || event.serverTime || new Date().toISOString();
                 if (event.store === "settings") {
-  console.error("ACADEMY_SETTINGS_CONSTRAINT_DIAG", {
-    seq: event.seq,
-    uid: event.uid,
-    keyPath: dataStore.keyPath,
-    autoIncrement: dataStore.autoIncrement,
-    currentFound: !!current,
-currentKey: current?.key ?? null,
-incomingKey: record.key ?? null,
-incomingValue: record.value,
-existingValue: rows.find(row => String(row.key) === String(record.key))?.value ?? null,
-   duplicateKey: rows
-  .filter(row => String(row.key) === String(record.key))
-  .map(row => ({
-    key: row.key,
-    uid: row.uid,
-    value: row.value,
-    syncVersion: row._syncVersion,
-    fields: Object.keys(row)
-  })),
-    indexes: Array.from(dataStore.indexNames).map(name => {
-      const idx = dataStore.index(name);
-      return {
-        name: idx.name,
-        keyPath: idx.keyPath,
-        unique: idx.unique
-      };
-    })
-  });
-}
-				const putReq = current ? dataStore.put(record) : dataStore.add(record);
-               
+                  console.error("ACADEMY_SETTINGS_CONSTRAINT_DIAG", {
+                    seq: event.seq, uid: event.uid, keyPath: dataStore.keyPath, autoIncrement: dataStore.autoIncrement,
+                    currentFound: !!current, currentKey: current?.key ?? null,
+                    incomingKey: record.key ?? null, incomingValue: record.value,
+                    existingValue: rows.find(row => String(row.key) === String(record.key))?.value ?? null,
+                    duplicateKey: rows.filter(row => String(row.key) === String(record.key)).map(row => ({
+                      key: row.key, uid: row.uid, value: row.value, syncVersion: row._syncVersion, fields: Object.keys(row)
+                    })),
+                    indexes: Array.from(dataStore.indexNames).map(name => {
+                      const idx = dataStore.index(name);
+                      return { name: idx.name, keyPath: idx.keyPath, unique: idx.unique };
+                    })
+                  });
+                }
+                const putReq = current ? dataStore.put(record) : dataStore.add(record);
                 putReq.onsuccess = () => { applied++; next(); };
               };
               resolveRelations();
@@ -891,21 +927,18 @@ existingValue: rows.find(row => String(row.key) === String(record.key))?.value ?
         next();
       };
       tx.oncomplete = () => resolve({ applied, skippedOwn, conflicts, cursor });
-     tx.onerror = (errorEvent) => {
-  const failedRequest = errorEvent.target;
-
-  console.error("ACADEMY_IDB_TRANSACTION_ERROR", {
-    transactionErrorName: tx.error?.name || null,
-    transactionErrorMessage: tx.error?.message || null,
-    requestErrorName: failedRequest?.error?.name || null,
-    requestErrorMessage: failedRequest?.error?.message || null,
-    requestSource: failedRequest?.source?.name || null,
-    eventType: errorEvent?.type
-  });
-
-  reject(tx.error || failedRequest?.error ||
-    new Error("اعمال تغییرات دریافتی ناموفق بود."));
-}; 
+      tx.onerror = (errorEvent) => {
+        const failedRequest = errorEvent.target;
+        console.error("ACADEMY_IDB_TRANSACTION_ERROR", {
+          transactionErrorName: tx.error?.name || null,
+          transactionErrorMessage: tx.error?.message || null,
+          requestErrorName: failedRequest?.error?.name || null,
+          requestErrorMessage: failedRequest?.error?.message || null,
+          requestSource: failedRequest?.source?.name || null,
+          eventType: errorEvent?.type
+        });
+        reject(tx.error || failedRequest?.error || new Error("اعمال تغییرات دریافتی ناموفق بود."));
+      };
       tx.onabort = () => reject(tx.error || new Error("تراکنش دریافت لغو شد؛ نشانگر دریافت جلو نرفت."));
     });
   }
@@ -956,7 +989,7 @@ existingValue: rows.find(row => String(row.key) === String(record.key))?.value ?
     });
   }
 
-   async function managerLogin(user, endpointOverride) {
+  async function managerLogin(user, endpointOverride) {
     if (!user || !user.uid || !user.username || !user.salt || !user.hash) {
       throw new Error("برای ورود مدیر مرکزی، شناسه و اطلاعات هش‌شده حساب محلی لازم است.");
     }
@@ -991,63 +1024,6 @@ existingValue: rows.find(row => String(row.key) === String(record.key))?.value ?
     } catch (e) {
       console.warn("getCredentials failed, continuing with local hash:", e);
     }
-
-      async function managerLogin(user, endpointOverride) {
-    if (!user || !user.uid || !user.username || !user.salt || !user.hash) {
-      throw new Error("برای ورود مدیر مرکزی، شناسه و اطلاعات هش‌شده حساب محلی لازم است.");
-    }
-
-    const existing = volatileManagerSession;
-    if (existing && String(existing.managerId) === String(user.uid) &&
-        String(existing.username || "").trim().toLowerCase() === String(user.username).trim().toLowerCase() &&
-        Number.isFinite(Number(existing.expiresAt)) && Number(existing.expiresAt) > Date.now() + 60000) {
-      return existing;
-    }
-
-    const endpoint = validateSyncEndpoint(endpointOverride || await getSyncEndpoint());
-    const username = String(user.username).trim().toLowerCase();
-    const status = await getManagerAuthStatus(endpoint);
-    if (!status.configured) throw new Error("manager_not_configured");
-    const managers = Array.isArray(status.managers) ? status.managers : [];
-    if (managers.length && !managers.some(m => String(m.username).trim().toLowerCase() === username)) {
-      throw new Error("این حساب، مدیر مرکزی ثبت‌شده نیست؛ ورود محلی همچنان فعال است.");
-    }
-
-    try {
-      const creds = await callSyncApi({ action: "managerAuth.getCredentials", username }, endpoint);
-      if (creds && creds.ok && creds.hash && creds.salt) {
-        if (String(creds.hash).toLowerCase() !== String(user.hash).toLowerCase()) {
-          user.hash = String(creds.hash);
-          user.salt = String(creds.salt);
-          user.uid = String(creds.uid);
-          await putLocalUser(user);
-        }
-      }
-    } catch (e) {
-      console.warn("getCredentials failed, continuing with local hash:", e);
-    }
-
-    const deviceId = await getOrCreateManagerDeviceId();
-    const challenge = await callSyncApi({ action: "managerAuth.challenge", username, deviceId }, endpoint);
-    if (!challenge.challengeId || !challenge.nonce) throw new Error("چالش ورود مدیر از سرور معتبر نیست.");
-    const message = ["karamatloo-manager-login-v1", challenge.challengeId, challenge.nonce, username, deviceId].join("|");
-    const key = await crypto.subtle.importKey("raw", hexToBytes(user.hash), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-    const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message));
-    const proof = Array.from(new Uint8Array(signature)).map(b => b.toString(16).padStart(2, "0")).join("");
-    const verified = await callSyncApi({ action: "managerAuth.verify", challengeId: challenge.challengeId,
-      username, deviceId, proof }, endpoint);
-    if (verified.authenticated !== true || String(verified.managerId || "") !== String(user.uid)) {
-      throw new Error("این حساب، مدیر مرکزی ثبت‌شده نیست یا شناسه آن با سرور مطابقت ندارد.");
-    }
-    const session = { managerId: String(verified.managerId), username, deviceId,
-      sessionId: String(verified.sessionId || ""), sessionToken: String(verified.sessionToken || ""),
-      syncApiEnabled: status.apiEnabled === true, expiresAt: Number(verified.expiresAt) };
-    if (!session.sessionToken || !Number.isFinite(session.expiresAt) || session.expiresAt <= Date.now()) {
-      throw new Error("نشست مدیر از سرور معتبر دریافت نشد.");
-    }
-    volatileManagerSession = session;
-    return session;
-  }
 
     const deviceId = await getOrCreateManagerDeviceId();
     const challenge = await callSyncApi({ action: "managerAuth.challenge", username, deviceId }, endpoint);
@@ -1111,6 +1087,9 @@ existingValue: rows.find(row => String(row.key) === String(record.key))?.value ?
 
   async function callSyncApi(body, endpointOverride) {
     const endpoint = validateSyncEndpoint(endpointOverride || await getSyncEndpoint());
+    const clientAppVersion = (typeof window !== "undefined" && window.KARAMATLOO_APP_VERSION) ? String(window.KARAMATLOO_APP_VERSION) : "";
+    const clientDataGeneration = (typeof window !== "undefined" && window.KARAMATLOO_DATA_GENERATION != null) ? Number(window.KARAMATLOO_DATA_GENERATION) : null;
+    body = { ...body, clientAppVersion, clientDataGeneration };
     if (String(body?.action || "").startsWith("syncV2.")) {
       const session = await getManagerSession();
       if (!session) throw new Error("برای همگام‌سازی باید با حساب مدیر مرکزی وارد شوید.");
@@ -1129,7 +1108,13 @@ existingValue: rows.find(row => String(row.key) === String(record.key))?.value ?
     let data;
     try { data = await response.json(); }
     catch (_) { throw new Error("پاسخ Google Apps Script قابل خواندن نیست؛ نشانی Web App و انتشار آن را بررسی کنید."); }
-    if (!response.ok || data?.ok === false) throw new Error(data?.error || ("خطای سرور: " + response.status));
+    if (!response.ok || data?.ok === false) {
+      const errCode = String(data?.error || "");
+      if (errCode === "upgrade_required" || errCode === "generation_mismatch") {
+        throw new Error(data?.message || "upgrade_required: لطفاً نسخه جدید برنامه را نصب کنید. همگام‌سازی با این نسخه مجاز نیست.");
+      }
+      throw new Error(data?.error || ("خطای سرور: " + response.status));
+    }
     return data;
   }
 
@@ -1194,21 +1179,7 @@ existingValue: rows.find(row => String(row.key) === String(record.key))?.value ?
           record._syncVersion = Number(recordVersion) || 0;
           record._syncUpdatedAt = new Date().toISOString();
           const putReq = current ? dataStore.put(record) : dataStore.add(record);
-		  putReq.onerror = (errorEvent) => {
-  console.error("ACADEMY_SETTINGS_WRITE_DETAIL", {
-    store: event.store,
-    operation: current ? "put" : "add",
-    keyPath: dataStore.keyPath,
-    sourceKey: source?.key ?? null,
-    recordKey: record?.key ?? null,
-    currentKey: current?.key ?? null,
-    recordKeys: Object.keys(record || {}),
-    errorName: putReq.error?.name || null,
-    errorMessage: putReq.error?.message || null
-  });
-};
-        
-
+          putReq.onerror = () => abortWith("ثبت نسخه نهایی رکورد پس از حل تعارض ناموفق بود.");
           putReq.onsuccess = markRowsResolved;
         };
         const resolveRelations = () => {
@@ -1286,9 +1257,6 @@ existingValue: rows.find(row => String(row.key) === String(record.key))?.value ?
     } else {
       operation = latestLocal.operation;
       payload = latestLocal.payload;
-      // A same-timestamp delete versus server upsert is intentionally treated
-      // as a conflict by the server. Re-submit the user's chosen local change
-      // with a fresh monotonic timestamp so the explicit resolution is newer.
       const serverTime = Date.parse(String(detail.latestServerEvent?.modifiedAt || ""));
       const resolutionTime = new Date(Math.max(Date.now(), Number.isFinite(serverTime) ? serverTime + 1 : 0)).toISOString();
       payload = { ...payload, _syncUpdatedAt: resolutionTime };
@@ -1358,43 +1326,142 @@ existingValue: rows.find(row => String(row.key) === String(record.key))?.value ?
     return { resolved: true, alreadyResolved: !!result.alreadyResolved, resolutionEventId, acceptedSeq: Number(result.acceptedSeq) || 0 };
   }
 
+    async function getFullSnapshot(userParam = null) {
+    const endpoint = await getSyncEndpoint();
+    if (!endpoint) throw new Error("نشانی سرویس همگام‌سازی تنظیم نشده است.");
+    const user = userParam || (typeof getCurrentUser === "function" ? getCurrentUser() : (typeof window !== "undefined" ? window.currentUser : null));
+    if (!user || user.role !== "admin") throw new Error("برای دریافت اطلاعات مرجع باید با حساب مدیر وارد شوید.");
+    let session = await getManagerSession();
+    if (!session || String(session.managerId) !== String(user.uid)) {
+      session = await managerLogin(user);
+    }
+    if (!session || !session.sessionToken) throw new Error("نشست معتبر مدیر مرکزی برقرار نشد.");
+    const result = await callSyncApi({ action: "syncV2.getSnapshot" }, endpoint);
+    if (!result || result.ok !== true || !result.snapshot) throw new Error("Snapshot کامل از سرور دریافت نشد.");
+    return result.snapshot;
+  }
+
+  async function installGenerationSnapshot(snapshot, generation) {
+    if (!snapshot || !snapshot.stores || typeof snapshot.stores !== "object") throw new Error("ساختار Snapshot معتبر نیست.");
+    const cursor = Number(snapshot.cursor);
+    if (!Number.isSafeInteger(cursor) || cursor < 0) throw new Error("نشانگر Snapshot معتبر نیست.");
+    const names = Array.from(SYNCABLE_STORES);
+    for (const name of names) {
+      if (!Array.isArray(snapshot.stores[name])) throw new Error("فهرست اطلاعات ناقص است: " + name);
+      for (const row of snapshot.stores[name]) {
+        if (!row || typeof row !== "object" || Array.isArray(row)) throw new Error("رکورد نامعتبر در " + name);
+        if (name === "settings") { if (row.key == null) throw new Error("تنظیم بدون کلید دریافت شد."); }
+        else if (!row.uid) { throw new Error("رکورد بدون UID در " + name); }
+      }
+    }
+    const db = await open();
+    const txNames = [...names, "syncOutbox", "syncMeta"];
+    return new Promise((resolve, reject) => {
+      let tx;
+      try { tx = db.transaction(txNames, "readwrite"); }
+      catch (e) { reject(e); return; }
+      tx.oncomplete = () => {
+        generationMigrationLock = false;
+        resolve({ installed: true, cursor, generation: Number(generation) });
+      };
+      tx.onerror = () => { generationMigrationLock = false; reject(tx.error || new Error("ثبت Snapshot ناموفق بود.")); };
+      tx.onabort = () => { generationMigrationLock = false; reject(tx.error || new Error("تراکنش جایگزینی Snapshot لغو شد.")); };
+      const settingsStore = tx.objectStore("settings");
+      const settingsRequest = settingsStore.getAll();
+      settingsRequest.onerror = () => { try { tx.abort(); } catch (_) {} };
+      settingsRequest.onsuccess = () => {
+        try {
+          const localSettings = settingsRequest.result.filter(row => LOCAL_ONLY_SETTINGS.has(String(row.key || "")));
+          for (const name of names) {
+            const store = tx.objectStore(name);
+            store.clear();
+            let rows = snapshot.stores[name];
+            if (name === "settings") {
+              rows = rows.filter(row => !LOCAL_ONLY_SETTINGS.has(String(row.key || "")));
+              rows = [...rows, ...localSettings];
+            }
+            rows.forEach(row => store.put(row));
+          }
+          tx.objectStore("syncOutbox").clear();
+          const meta = tx.objectStore("syncMeta");
+          meta.put({ key: "dataGeneration", value: Number(generation) });
+          meta.put({ key: "pullCursor", value: cursor });
+          meta.put({ key: "lastFullSyncAt", value: new Date().toISOString() });
+        } catch (e) {
+          try { tx.abort(); } catch (_) {}
+        }
+      };
+    });
+  }
+
   async function syncNow() {
+    if (generationMigrationLock) throw new Error("همگام‌سازی تا پایان دریافت اطلاعات مرجع متوقف است.");
+    if (activeSyncPromise) return activeSyncPromise;
+    const run = syncNowInternal();
+    activeSyncPromise = run;
+    try { return await run; }
+    finally { if (activeSyncPromise === run) activeSyncPromise = null; }
+  }
+
+  async function syncNowInternal() {
+    if (generationMigrationLock) throw new Error("همگام‌سازی تا پایان دریافت اطلاعات مرجع متوقف است.");
     const endpoint = await getSyncEndpoint();
     if (!endpoint) throw new Error("نشانی سرویس همگام‌سازی تنظیم نشده است.");
     const callApi = body => callSyncApi(body, endpoint);
 
     let pushed = 0, conflicted = 0, superseded = 0, pulled = 0, pages = 0;
+
     for (let batchNo = 0; batchNo < 100; batchNo++) {
+      if (generationMigrationLock) throw new Error("همگام‌سازی به علت شروع مهاجرت متوقف شد.");
       const batch = await getPendingSyncBatch(10);
+      if (generationMigrationLock) throw new Error("همگام‌سازی به علت شروع مهاجرت متوقف شد.");
       if (!batch.length) break;
-      const result = await callApi({ action: "syncV2.push", changes: batch.map(row => ({
-        eventId: row.eventId, store: row.store, uid: row.uid,
-        operation: row.operation, baseVersion: row.baseVersion,
-        modifiedAt: row.payload?._syncUpdatedAt || row.payload?.updatedAt || row.payload?.createdAt || row.createdAt,
-        payload: row.payload
-      })) });
+
+      const result = await callApi({
+        action: "syncV2.push",
+        changes: batch.map(row => ({
+          eventId: row.eventId, store: row.store, uid: row.uid,
+          operation: row.operation, baseVersion: row.baseVersion,
+          modifiedAt: row.payload?._syncUpdatedAt || row.payload?.updatedAt || row.payload?.createdAt || row.createdAt,
+          payload: row.payload
+        }))
+      });
+
+      if (generationMigrationLock) throw new Error("مهاجرت آغاز شده است؛ پاسخ ارسال قبلی اعمال نشد.");
+
       const accepted = [ ...(result.acceptedEventVersions || []), ...(result.duplicateEventVersions || []) ];
       const conflictIds = Array.isArray(result.conflictEventIds) ? result.conflictEventIds : [];
       const supersededIds = Array.isArray(result.supersededEventIds) ? result.supersededEventIds : [];
+
       const acceptedCount = accepted.length ? await markSyncAccepted(accepted) : 0;
       const conflictCount = conflictIds.length ? await markSyncConflicts(conflictIds) : 0;
       const supersededCount = supersededIds.length ? await markSyncSuperseded(supersededIds) : 0;
+
       if (acceptedCount !== accepted.length || conflictCount !== conflictIds.length || supersededCount !== supersededIds.length) {
         throw new Error("تعداد تأییدهای ثبت‌شده با پاسخ سرور برابر نیست؛ صف محلی برای بررسی حفظ شد.");
       }
+
       pushed += acceptedCount;
       conflicted += conflictCount;
       superseded += supersededCount;
+
       const resolvedIds = new Set([...accepted.map(x => String(x.eventId)), ...conflictIds.map(String), ...supersededIds.map(String)]);
       const unaccounted = batch.filter(x => !resolvedIds.has(String(x.eventId)));
       if (unaccounted.length) throw new Error("سرور درباره بعضی تغییرات پاسخ قطعی نداد؛ آن تغییرات در صف محلی باقی ماندند.");
     }
+
+    if (generationMigrationLock) throw new Error("همگام‌سازی به علت شروع مهاجرت متوقف شد.");
     if ((await getPendingSyncBatch(1)).length) throw new Error("تعداد تغییرات ارسالی از سقف هر نوبت بیشتر است؛ همگام‌سازی را دوباره اجرا کنید.");
 
     let pullCompleted = false;
     for (let page = 0; page < 50; page++) {
+      if (generationMigrationLock) throw new Error("دریافت تغییرات به علت شروع مهاجرت متوقف شد.");
       const cursor = Number(await getSyncMeta("pullCursor")) || 0;
+      if (generationMigrationLock) throw new Error("دریافت تغییرات به علت شروع مهاجرت متوقف شد.");
+
       const result = await callApi({ action: "syncV2.pull", cursor, limit: 200 });
+      if (generationMigrationLock) throw new Error("مهاجرت آغاز شده است؛ پاسخ دریافت قبلی اعمال نشد.");
+
       if (!Array.isArray(result.events)) throw new Error("ساختار پاسخ دریافت اطلاعات نامعتبر است.");
       if (!result.events.length) {
         if (!Number.isSafeInteger(Number(result.cursor)) || Number(result.cursor) !== cursor || result.hasMore === true) {
@@ -1410,6 +1477,35 @@ existingValue: rows.find(row => String(row.key) === String(record.key))?.value ?
     }
     if (!pullCompleted) throw new Error("دریافت تغییرات در چند صفحه کامل نشد؛ برای ادامه دوباره همگام‌سازی را اجرا کنید.");
     return { pushed, pulled, conflicted, superseded, pages, queue: await getSyncQueueSummary() };
+  }
+
+  async function clearForNewGeneration() {
+    generationMigrationLock = true;
+    const runningSync = activeSyncPromise;
+    if (runningSync) { try { await runningSync; } catch (error) { console.warn("Sync قبلی متوقف شد:", error); } }
+
+    const keepStores = new Set(["users", "settings", "backups"]);
+    const db = await open();
+    const operational = Array.from(db.objectStoreNames).filter(name => !keepStores.has(name) && name !== "syncMeta");
+    const txStores = [...operational, "syncMeta"];
+
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(txStores, "readwrite");
+      operational.forEach(name => { tx.objectStore(name).clear(); });
+      const meta = tx.objectStore("syncMeta");
+      const req = meta.openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) return;
+        if (!["endpoint", "deviceId"].includes(String(cursor.key))) cursor.delete();
+        cursor.continue();
+      };
+      req.onerror = () => { try { tx.abort(); } catch (_) {} };
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error || new Error("پاک‌سازی اطلاعات انجام نشد."));
+      tx.onabort = () => reject(tx.error || new Error("پاک‌سازی اطلاعات ناقص ماند."));
+    });
+    return operational;
   }
 
   async function getSyncQueueSummary() {
@@ -1450,6 +1546,9 @@ existingValue: rows.find(row => String(row.key) === String(record.key))?.value ?
     createOwnerChallenge,
     managerLogout,
     putLocalUser,
+    getFullSnapshot,
+    installGenerationSnapshot,
+    clearForNewGeneration,
     getAll: name => request(name, "readonly", s => s.getAll()),
     get: (name, key) => request(name, "readonly", s => s.get(key)),
     put: async (name, value) => {
@@ -1460,10 +1559,7 @@ existingValue: rows.find(row => String(row.key) === String(record.key))?.value ?
       record._syncUpdatedAt = new Date().toISOString();
       return runTransaction(db, [...new Set([name, ...SYNCABLE_STORES, "syncOutbox"])], "readwrite", tx => {
         const req = tx.objectStore(name).put(record);
-        req.onsuccess = () => {
-          record.id = req.result;
-          enqueueInTransaction(tx, name, record, "upsert");
-        };
+        req.onsuccess = () => { record.id = req.result; enqueueInTransaction(tx, name, record, "upsert"); };
         return record;
       }).then(() => record.id);
     },
