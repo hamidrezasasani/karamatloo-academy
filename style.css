@@ -1003,3 +1003,29 @@ input[data-money-input]{direction:ltr;text-align:right;font-variant-numeric:tabu
 .attendance-picker-panel .attendance-shift-dropdown select{
   font-weight:800!important;
 }
+
+/* Larger + buttons and student tools */
+.add-record-round-lg,.add-student-round{
+  width:48px!important;height:48px!important;min-width:48px!important;
+  border-radius:50%!important;font-size:28px!important;line-height:1!important;
+  background:#1769d2!important;color:#fff!important;border:0!important;
+  box-shadow:0 4px 14px #1769d240!important;display:inline-flex!important;
+  align-items:center;justify-content:center;padding:0!important;
+}
+.users-page-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.users-inline-title{margin:4px 0 0;font-size:18px}
+.icon-chip{width:44px!important;height:44px!important;min-width:44px!important;font-size:18px!important;border-radius:12px!important}
+.student-title-actions .icon-chip{width:44px!important;height:44px!important}
+.profile-payment-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.profile-payment-main{min-width:0;flex:1}
+.profile-payment-actions{display:flex;gap:6px;flex:0 0 auto}
+.icon-pay-edit,.icon-pay-delete{
+  width:36px;height:36px;border-radius:10px;border:1px solid transparent;
+  display:grid;place-items:center;font-size:18px;font-weight:800;cursor:pointer
+}
+.icon-pay-edit{background:#e7f8ee;color:#167443;border-color:#b7e0c6}
+.icon-pay-delete{background:#fff0ef;color:#c62828;border-color:#efb6b2}
+.student-floating-actions #floatingStudentProfile{
+  min-width:64px;font-size:12px;font-weight:800;padding:6px 10px
+}
+.shift-mgmt-filters{position:relative;z-index:2}
