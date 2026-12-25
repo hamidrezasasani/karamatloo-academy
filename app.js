@@ -923,6 +923,7 @@ async function runAutomaticSync() {
     const endpoint = await AcademyDB.getSyncEndpoint();
     if (!endpoint) return;
     const result = await AcademyDB.syncNow();
+      try { window.dispatchEvent(new CustomEvent("academy-sync-complete", { detail: result })); } catch (_) {}
     const queue = await AcademyDB.getSyncQueueSummary();
     const statusNode = document.querySelector("#syncStatus");
     const summaryNode = document.querySelector("#syncQueueSummary");
@@ -960,6 +961,15 @@ async function startAutomaticSync() {
       localChangeSyncTimer = setTimeout(() => {
         runAutomaticSync();
       }, 1200);
+    });
+    // وقتی از سرور داده جدید آمد، همان صفحه باز (مثلاً پرونده هنرجو) بدون خروج دوباره رسم شود
+    window.addEventListener("academy-sync-complete", (event) => {
+      const pulled = Number(event?.detail?.pulled || 0);
+      if (pulled <= 0 || !currentUser || generationMigrationState) return;
+      const active = document.activeElement;
+      if (active && active.matches?.("input, textarea, select, [contenteditable='true']")) return;
+      const y = window.scrollY || 0;
+      renderApp(y);
     });
     automaticSyncListenersReady = true;
   }
@@ -4555,6 +4565,7 @@ async function renderBackup(host) {
     syncRunButton.disabled = true; syncStatus.textContent = "در حال ارسال و دریافت تغییرات...";
     try {
       const result = await AcademyDB.syncNow();
+      try { window.dispatchEvent(new CustomEvent("academy-sync-complete", { detail: result })); } catch (_) {}
       await refreshSyncQueue();
       syncStatus.textContent = `همگام‌سازی انجام شد. ارسال‌شده: ${toPersianDigits(result.pushed)} · دریافت‌شده: ${toPersianDigits(result.pulled)} · تعارض: ${toPersianDigits(result.conflicted)}`;
     } catch (error) {
