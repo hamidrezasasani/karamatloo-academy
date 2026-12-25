@@ -1093,17 +1093,28 @@ function enhanceJalaliDateInputs(root=document){
   });
 }
 
+function formatSyncTimeFa(iso) {
+  if (!iso) return "هنوز ثبت نشده";
+  const t = Date.parse(String(iso));
+  if (!Number.isFinite(t)) return String(iso);
+  try {
+    return new Date(t).toLocaleString("fa-IR", { dateStyle: "medium", timeStyle: "short" });
+  } catch (_) {
+    return String(iso);
+  }
+}
+
 async function updateSyncStatusDot() {
   const dot = document.getElementById("syncStatusDot");
   if (!dot) return;
   if (automaticSyncBusy) {
     dot.className = "sync-status-dot syncing";
-    dot.title = "در حال همگام‌سازی؛ برای مشاهده جزئیات کلیک کنید";
+    dot.title = "در حال همگام‌سازی با سرور؛ برای جزئیات کلیک کنید";
     return;
   }
   if (!navigator.onLine) {
     dot.className = "sync-status-dot offline";
-    dot.title = "آفلاین — تغییرات محلی ذخیره می‌شوند؛ برای مشاهده جزئیات کلیک کنید";
+    dot.title = "آفلاین — برای جزئیات و آخرین همگام‌سازی کلیک کنید";
     return;
   }
   try {
@@ -1111,16 +1122,24 @@ async function updateSyncStatusDot() {
     const pending = Number(queue.pending || 0);
     const conflict = Number(queue.conflict || 0);
     const blocked = Number(queue.blocked || 0);
+    const lastAt = await AcademyDB.getSyncMeta("lastFullSyncAt");
+    const lastLabel = formatSyncTimeFa(lastAt);
     if (pending === 0 && conflict === 0 && blocked === 0) {
-      dot.className = "sync-status-dot synced";
-      dot.title = "همه چیز به‌روز است؛ برای مشاهده آمار کلیک کنید";
+      if (lastAt) {
+        dot.className = "sync-status-dot synced";
+        dot.title = `صف ارسال خالی است · آخرین همگام‌سازی موفق: ${lastLabel} · برای جزئیات کلیک کنید`;
+      } else {
+        // صف خالی ولی هنوز هیچ همگام‌سازی موفقی ثبت نشده → ممکن است اطلاعات تیم را نگرفته باشد
+        dot.className = "sync-status-dot pending";
+        dot.title = "هنوز همگام‌سازی موفقی با سرور ثبت نشده؛ برای جزئیات و همگام‌سازی کلیک کنید";
+      }
     } else {
       dot.className = "sync-status-dot pending";
-      dot.title = `در انتظار: ${pending} · تعارض: ${conflict} · متوقف: ${blocked}؛ برای مشاهده جزئیات کلیک کنید`;
+      dot.title = `در انتظار ارسال: ${pending} · تعارض: ${conflict} · متوقف: ${blocked} · آخرین همگام‌سازی: ${lastLabel}`;
     }
   } catch (e) {
     dot.className = "sync-status-dot offline";
-    dot.title = "خواندن وضعیت همگام‌سازی ممکن نشد؛ برای مشاهده جزئیات کلیک کنید";
+    dot.title = "خواندن وضعیت ممکن نشد؛ برای جزئیات کلیک کنید";
   }
 }
 
@@ -1318,13 +1337,14 @@ async function ensureMonthlyTuitionCharges() {
 async function renderSyncStatus(host) {
   host.innerHTML = `
     <div class="page-heading">
-      <div><h2>وضعیت همگام‌سازی</h2><div class="muted-note">گزارش ارسال، دریافت و تغییرات برنامه</div></div>
+      <div><h2>وضعیت همگام‌سازی</h2><div class="muted-note">آیا این دستگاه با تیم به‌روز است؟ آخرین همگام‌سازی کی بوده؟</div></div>
       <button type="button" class="back-button" id="syncStatusBack">بازگشت</button>
     </div>
     <section class="panel">
       <h3 id="syncLiveState">در حال بررسی وضعیت...</h3>
       <p class="muted-note" id="syncLiveMessage">اطلاعات این دستگاه در حال خواندن است.</p>
-      <div class="sync-status-stats" id="syncStatusStats">
+      <div id="syncFreshnessBox" class="muted-note" style="margin-top:10px;padding:10px;border-radius:8px;background:rgba(0,0,0,.04)"></div>
+      <div class="sync-status-stats" id="syncStatusStats" style="margin-top:12px">
         <div class="sync-stat"><strong>—</strong><span>در انتظار ارسال</span></div>
         <div class="sync-stat"><strong>—</strong><span>تأییدشده</span></div>
         <div class="sync-stat"><strong>—</strong><span>تعارض</span></div>
@@ -1333,12 +1353,15 @@ async function renderSyncStatus(host) {
       <div class="button-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
         <button type="button" class="primary-button" id="syncStatusRefresh">به‌روزرسانی آمار</button>
         <button type="button" class="secondary-button" id="syncStatusRun">همگام‌سازی اکنون</button>
+        <button type="button" class="secondary-button" id="syncStatusOpenBackup">رفتن به تنظیمات همگام‌سازی</button>
       </div>
       <p class="muted-note" id="syncStatusLast" role="status" style="margin-top:12px">هنوز گزارشی در این صفحه ثبت نشده است.</p>
     </section>`;
   host.querySelector("#syncStatusBack").addEventListener("click", () => { currentPage = "home"; renderApp(); });
+  host.querySelector("#syncStatusOpenBackup").addEventListener("click", () => { currentPage = "backup"; renderApp(); });
   const state = host.querySelector("#syncLiveState");
   const message = host.querySelector("#syncLiveMessage");
+  const freshness = host.querySelector("#syncFreshnessBox");
   const stats = host.querySelector("#syncStatusStats");
   const last = host.querySelector("#syncStatusLast");
   const runButton = host.querySelector("#syncStatusRun");
@@ -1347,21 +1370,79 @@ async function renderSyncStatus(host) {
       const q = await AcademyDB.getSyncQueueSummary();
       const items = [["pending","در انتظار ارسال"],["accepted","تأییدشده"],["conflict","تعارض"],["blocked","متوقف"],["resolved","حل‌شده"],["superseded","جایگزین‌شده"]];
       stats.innerHTML = items.map(([key,label]) => `<div class="sync-stat"><strong>${toPersianDigits(Number(q[key]||0))}</strong><span>${label}</span></div>`).join("");
+
+      const lastAt = await AcademyDB.getSyncMeta("lastFullSyncAt");
+      const summary = await AcademyDB.getSyncMeta("lastSyncSummary");
+      const pullCursor = Number(await AcademyDB.getSyncMeta("pullCursor")) || 0;
+      const serverCursor = Number(await AcademyDB.getSyncMeta("lastKnownServerCursor")) || 0;
+      const endpoint = await AcademyDB.getSyncEndpoint();
+      let managerSession = null;
+      let apiEnabled = null;
+      let authNote = "";
+      try {
+        managerSession = await AcademyDB.getManagerSession();
+        if (managerSession && currentUser && String(managerSession.managerId) === String(currentUser.uid)) {
+          const st = await AcademyDB.getManagerAuthStatus();
+          apiEnabled = st.apiEnabled === true;
+        } else {
+          authNote = "نشست مدیر مرکزی روی این دستگاه برقرار نیست؛ تا ورود مدیر، دریافت اطلاعات تیم انجام نمی‌شود.";
+        }
+      } catch (authErr) {
+        authNote = `بررسی دسترسی سرور: ${authErr?.message || authErr}`;
+      }
+
+      const queueBusy = Number(q.pending||0) + Number(q.conflict||0) + Number(q.blocked||0) > 0;
+      const ageMs = lastAt ? (Date.now() - Date.parse(String(lastAt))) : null;
+      const ageHours = ageMs != null && Number.isFinite(ageMs) ? ageMs / 3600000 : null;
+      const looksStale = !lastAt || (ageHours != null && ageHours > 12);
+
+      // توضیح شفاف برای مدیر
+      const lines = [];
+      lines.push(`آخرین همگام‌سازی موفق این دستگاه با سرور: <strong>${escapeHtml(formatSyncTimeFa(lastAt))}</strong>`);
+      if (summary && typeof summary === "object") {
+        lines.push(`در آن نوبت: ارسال ${toPersianDigits(summary.pushed||0)} · دریافت ${toPersianDigits(summary.pulled||0)} · تعارض ${toPersianDigits(summary.conflicted||0)} · جایگزین‌شده ${toPersianDigits(summary.superseded||0)}`);
+      }
+      lines.push(`نشانگر دریافت این دستگاه: ${toPersianDigits(pullCursor)}${serverCursor ? ` · آخرین نشانگر شناخته‌شده سرور: ${toPersianDigits(serverCursor)}` : ""}`);
+      if (!endpoint) lines.push("نشانی سرویس همگام‌سازی تنظیم نشده است.");
+      if (authNote) lines.push(authNote);
+      if (apiEnabled === false) lines.push("<strong>API همگام‌سازی روی سرور خاموش است</strong>؛ هیچ دستگاهی داده جدید نمی‌فرستد و نمی‌گیرد.");
+      if (apiEnabled === true) lines.push("API همگام‌سازی روی سرور روشن است.");
+      if (!lastAt) {
+        lines.push("<strong>نتیجه:</strong> این دستگاه هنوز یک همگام‌سازی موفق ثبت نکرده است. ممکن است هنرجوها و تغییرات تیم را ندیده باشید — دکمه «همگام‌سازی اکنون» را بزنید.");
+      } else if (looksStale) {
+        lines.push("<strong>نتیجه:</strong> از آخرین همگام‌سازی موفق بیش از ۱۲ ساعت گذشته؛ برای دیدن تغییرات شب گذشته حتماً یک‌بار همگام‌سازی کنید.");
+      } else if (queueBusy) {
+        lines.push("<strong>نتیجه:</strong> صف این دستگاه هنوز موارد باز دارد؛ تا ارسال/حل آن‌ها کامل نشود وضعیت کاملاً تمیز نیست.");
+      } else {
+        lines.push("<strong>نتیجه:</strong> صف ارسال این دستگاه خالی است و اخیراً با سرور همگام شده. اگر هنرجوی جدید هنوز نیست، یا روی دستگاه مبدأ ارسال نشده یا API آن موقع خاموش بوده است.");
+      }
+      freshness.innerHTML = lines.map(x => `<div style="margin:4px 0">${x}</div>`).join("");
+
       if (!navigator.onLine) {
         state.textContent = "دستگاه آفلاین است";
-        message.textContent = "تغییرات در این دستگاه محفوظ می‌مانند و پس از اتصال دوباره تلاش می‌شود.";
+        message.textContent = "تغییرات محلی محفوظ‌اند؛ برای گرفتن هنرجوهای جدید تیم باید آنلاین شوید و همگام‌سازی کنید.";
       } else if (automaticSyncBusy) {
         state.textContent = "همگام‌سازی در حال انجام است";
-        message.textContent = "ارسال و دریافت در پس‌زمینه ادامه دارد.";
-      } else if (Number(q.pending||0)+Number(q.conflict||0)+Number(q.blocked||0) === 0) {
-        state.textContent = "همه چیز به‌روز است";
-        message.textContent = "در حال حاضر موردی در انتظار ارسال یا رسیدگی نیست.";
+        message.textContent = "در حال ارسال تغییرات این دستگاه و دریافت تغییرات سایر دستگاه‌ها.";
+      } else if (apiEnabled === false) {
+        state.textContent = "API سرور خاموش است";
+        message.textContent = "تا وقتی API روشن نشود، دو هنرجوی اضافه‌شده روی دستگاه‌های دیگر به اینجا نمی‌رسند.";
+      } else if (!lastAt) {
+        state.textContent = "این دستگاه هنوز با سرور همگام نشده";
+        message.textContent = "نقطه سبز/قرمز فقط صف ارسال محلی را نشان می‌دهد. برای دیدن تغییرات تیم، «همگام‌سازی اکنون» را بزنید.";
+      } else if (looksStale) {
+        state.textContent = "همگام‌سازی این دستگاه قدیمی است";
+        message.textContent = `آخرین موفقیت: ${formatSyncTimeFa(lastAt)}. احتمال دارد تغییرات شب گذشته هنوز روی این دستگاه نیامده باشند.`;
+      } else if (queueBusy) {
+        state.textContent = "موارد باز در صف این دستگاه";
+        message.textContent = "ارسال در انتظار، تعارض یا توقف وجود دارد؛ آمار بالا را ببینید.";
       } else {
-        state.textContent = "تغییرات نیازمند همگام‌سازی هستند";
-        message.textContent = "موارد در انتظار، تعارض یا توقف را در آمار بالا می‌بینید.";
+        state.textContent = "این دستگاه از نظر صف ارسال به‌روز است";
+        message.textContent = `آخرین همگام‌سازی موفق: ${formatSyncTimeFa(lastAt)}. اگر موردی را نمی‌بینید، روی دستگاه مبدأ همگام‌سازی و روشن بودن API را بررسی کنید.`;
       }
-      last.textContent = `آخرین بررسی: ${new Date().toLocaleString("fa-IR")}`;
+      last.textContent = `آخرین بررسی این صفحه: ${new Date().toLocaleString("fa-IR")}`;
       runButton.disabled = !navigator.onLine || automaticSyncBusy;
+      updateSyncStatusDot();
     } catch (error) {
       state.textContent = "خواندن وضعیت ناموفق بود";
       message.textContent = String(error?.message || error);
@@ -1377,7 +1458,10 @@ async function renderSyncStatus(host) {
     try {
       await runAutomaticSync();
       await refresh();
-      last.textContent = "درخواست همگام‌سازی پایان یافت؛ آمار بالا را بررسی کنید.";
+      const lastAt = await AcademyDB.getSyncMeta("lastFullSyncAt");
+      last.textContent = lastAt
+        ? `همگام‌سازی درخواست شد. آخرین موفقیت ثبت‌شده: ${formatSyncTimeFa(lastAt)}`
+        : "درخواست همگام‌سازی پایان یافت؛ اگر موفقیت ثبت نشد، پیام خطا یا خاموش بودن API را در تنظیمات همگام‌سازی ببینید.";
     } catch (error) {
       message.textContent = `همگام‌سازی انجام نشد: ${error?.message || error}`;
     } finally { runButton.disabled = false; }

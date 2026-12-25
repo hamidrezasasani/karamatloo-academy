@@ -1454,6 +1454,7 @@ const AcademyDB = (() => {
     if ((await getPendingSyncBatch(1)).length) throw new Error("تعداد تغییرات ارسالی از سقف هر نوبت بیشتر است؛ همگام‌سازی را دوباره اجرا کنید.");
 
     let pullCompleted = false;
+    let lastServerCursor = 0;
     for (let page = 0; page < 50; page++) {
       if (generationMigrationLock) throw new Error("دریافت تغییرات به علت شروع مهاجرت متوقف شد.");
       const cursor = Number(await getSyncMeta("pullCursor")) || 0;
@@ -1463,6 +1464,9 @@ const AcademyDB = (() => {
       if (generationMigrationLock) throw new Error("مهاجرت آغاز شده است؛ پاسخ دریافت قبلی اعمال نشد.");
 
       if (!Array.isArray(result.events)) throw new Error("ساختار پاسخ دریافت اطلاعات نامعتبر است.");
+      if (Number.isSafeInteger(Number(result.serverCursor))) {
+        lastServerCursor = Math.max(lastServerCursor, Number(result.serverCursor));
+      }
       if (!result.events.length) {
         if (!Number.isSafeInteger(Number(result.cursor)) || Number(result.cursor) !== cursor || result.hasMore === true) {
           throw new Error("پاسخ خالی سرور با نشانگر دریافت محلی سازگار نیست؛ نشانگر تغییر نکرد.");
@@ -1476,7 +1480,33 @@ const AcademyDB = (() => {
       if (!result.hasMore) { pullCompleted = true; break; }
     }
     if (!pullCompleted) throw new Error("دریافت تغییرات در چند صفحه کامل نشد؛ برای ادامه دوباره همگام‌سازی را اجرا کنید.");
-    return { pushed, pulled, conflicted, superseded, pages, queue: await getSyncQueueSummary() };
+
+    const finalCursor = Number(await getSyncMeta("pullCursor")) || 0;
+    const finishedAt = new Date().toISOString();
+    await setSyncMeta("lastFullSyncAt", finishedAt);
+    await setSyncMeta("lastKnownServerCursor", lastServerCursor || finalCursor);
+    await setSyncMeta("lastSyncSummary", {
+      at: finishedAt,
+      pushed,
+      pulled,
+      conflicted,
+      superseded,
+      pages,
+      pullCursor: finalCursor,
+      serverCursor: lastServerCursor || finalCursor
+    });
+
+    return {
+      pushed,
+      pulled,
+      conflicted,
+      superseded,
+      pages,
+      pullCursor: finalCursor,
+      serverCursor: lastServerCursor || finalCursor,
+      syncedAt: finishedAt,
+      queue: await getSyncQueueSummary()
+    };
   }
 
   async function clearForNewGeneration() {
