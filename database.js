@@ -282,7 +282,13 @@ const AcademyDB = (() => {
     if (!SYNCABLE_STORES.has(storeName) || !record || !record.uid) return;
     if (storeName === "settings" && LOCAL_ONLY_SETTINGS.has(String(record.key || ""))) return;
 
-    const payload = { ...record };
+    // همیشه زمان تازه برای رویداد خروجی؛ مخصوصاً حذف نباید با ساعت قدیمی برود
+    // تا سرور اقدام را به‌عنوان تغییر جدید بپذیرد و به بقیه دستگاه‌ها برسد.
+    const nowIso = new Date().toISOString();
+    const payload = { ...record, _syncUpdatedAt: nowIso };
+    if (operation === "delete") {
+      payload.deleted = true;
+    }
     const relations = RELATIONS[storeName] || {};
     const refFields = Object.entries(relations).filter(([field]) => record[field] != null);
     const shiftIds = storeName === "enrollments" && Array.isArray(record.shiftIds) ? record.shiftIds : null;
@@ -1716,7 +1722,10 @@ const AcademyDB = (() => {
         const req = tx.objectStore(name).put(record);
         req.onsuccess = () => { record.id = req.result; enqueueInTransaction(tx, name, record, "upsert"); };
         return record;
-      }).then(() => record.id);
+      }).then((id) => {
+        try { window.dispatchEvent(new CustomEvent("academy-local-change", { detail: { store: name, operation: "upsert" } })); } catch (_) {}
+        return id;
+      });
     },
     add: async (name, value) => {
       const db = await open();
@@ -1725,7 +1734,10 @@ const AcademyDB = (() => {
         const req = tx.objectStore(name).add(record);
         req.onsuccess = () => { record.id = req.result; enqueueInTransaction(tx, name, record, "upsert"); };
         return record;
-      }).then(() => record.id);
+      }).then((id) => {
+        try { window.dispatchEvent(new CustomEvent("academy-local-change", { detail: { store: name, operation: "upsert" } })); } catch (_) {}
+        return id;
+      });
     },
     delete: async (name, key) => {
       const db = await open();
@@ -1741,7 +1753,12 @@ const AcademyDB = (() => {
           enqueueInTransaction(tx, name, old, "delete");
           store.delete(key);
         };
-        tx.oncomplete = () => resolve(existed ? key : undefined);
+        tx.oncomplete = () => {
+          if (existed) {
+            try { window.dispatchEvent(new CustomEvent("academy-local-change", { detail: { store: name, operation: "delete" } })); } catch (_) {}
+          }
+          resolve(existed ? key : undefined);
+        };
         tx.onerror = () => reject(tx.error || new Error("حذف رکورد ناموفق بود."));
         tx.onabort = () => reject(tx.error || new Error("حذف رکورد و ثبت رویداد آن هم‌زمان انجام نشد."));
       });

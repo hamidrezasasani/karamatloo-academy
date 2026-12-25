@@ -953,11 +953,20 @@ async function startAutomaticSync() {
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") runAutomaticSync();
     });
+    // بعد از هر ثبت/ویرایش/حذف محلی، با کمی تأخیر همگام‌سازی تا سرور و بقیه دستگاه‌ها به‌روز شوند
+    let localChangeSyncTimer = null;
+    window.addEventListener("academy-local-change", () => {
+      if (localChangeSyncTimer) clearTimeout(localChangeSyncTimer);
+      localChangeSyncTimer = setTimeout(() => {
+        runAutomaticSync();
+      }, 1200);
+    });
     automaticSyncListenersReady = true;
   }
+  // پایش دوره‌ای کوتاه‌تر تا دستگاه‌های آنلاین تغییرات یکدیگر را زودتر بگیرند
   automaticSyncTimer = setInterval(() => {
     if (document.visibilityState === "visible") runAutomaticSync();
-  }, 60000);
+  }, 30000);
 }
 
 function renderLogin(message="", error="") {
@@ -4353,7 +4362,7 @@ async function renderBackup(host) {
         return [...new Set([...Object.keys(left), ...Object.keys(right)])].filter(k => !skip.has(k) && JSON.stringify(left[k]) !== JSON.stringify(right[k]));
       };
 
-      const storyParagraph = (store, devicePayload, serverPayload, deviceTime, serverTime, winner) => {
+      const storyParagraph = (store, devicePayload, serverPayload, deviceTime, serverTime, winner, reason) => {
         const subject = subjectLine(store, devicePayload, serverPayload);
         const dTime = formatFaDateTime(deviceTime);
         const sTime = formatFaDateTime(serverTime);
@@ -4377,9 +4386,17 @@ async function renderBackup(host) {
         });
         if (!bits.length) bits.push("جزئیات تفاوت در دسترس نیست.");
         let outcome = "";
-        if (winner === "device") outcome = "نتیجه: نسخه دستگاه اعمال شد (زمان تغییر دستگاه جدیدتر بود).";
-        else if (winner === "server") outcome = "نتیجه: نسخه سرور حفظ شد (زمان تغییر سرور جدیدتر بود).";
-        else outcome = "نتیجه: نیاز به انتخاب شما (زمان دو نسخه نزدیک یا یکسان است).";
+        if (winner === "device") {
+          if (reason === "device_same_time_action" || (deviceTime && serverTime && String(deviceTime) === String(serverTime))) {
+            outcome = "نتیجه: نسخه دستگاه اعمال شد (زمان یکسان بود؛ اقدام دستگاه که هنوز روی سرور ثبت نشده بود پذیرفته شد).";
+          } else {
+            outcome = "نتیجه: نسخه دستگاه اعمال شد (زمان تغییر دستگاه جدیدتر بود).";
+          }
+        } else if (winner === "server") {
+          outcome = "نتیجه: نسخه سرور حفظ شد (زمان تغییر سرور جدیدتر بود).";
+        } else {
+          outcome = "نتیجه: نیاز به انتخاب شما.";
+        }
         return `تعارض: ${subject}\nدستگاه: ${dTime}\nسرور: ${sTime}\n${bits.join("\n")}\n${outcome}`;
       };
 
@@ -4394,7 +4411,8 @@ async function renderBackup(host) {
         const story = storyParagraph(
           item.store, devicePayload, serverPayload,
           item.deviceModifiedAt, item.serverModifiedAt,
-          item.winner === "device" ? "device" : "server"
+          item.winner === "device" ? "device" : "server",
+          item.reason || ""
         );
         return `<section class="panel sync-conflict-card" style="margin-top:8px;border-right:3px solid #2e7d32">
           <strong>حل‌شده خودکار بر اساس زمان</strong>
