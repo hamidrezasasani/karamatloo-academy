@@ -4195,7 +4195,7 @@ async function renderBackup(host) {
         <div class="button-row" style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="secondary-button" id="saveSyncSettings">ذخیره نشانی سرویس</button><button type="button" class="primary-button" id="runSyncNow" disabled>همگام‌سازی دستی</button></div>
         <div id="syncQueueSummary" class="muted-note" role="status" style="margin-top:12px">در حال خواندن وضعیت صف...</div>
         <section class="sync-conflict-section" aria-labelledby="syncConflictHeading">
-          <div class="sync-conflict-heading"><div><h3 id="syncConflictHeading">تعارض‌های نیازمند رسیدگی</h3><p class="muted-note">ابتدا تعداد تعارض‌ها را بررسی کنید؛ سپس برای هر مورد نسخه سرور یا نسخه این دستگاه را انتخاب کنید.</p></div><button type="button" class="primary-button sync-conflict-open" id="loadSyncConflicts" disabled>نمایش تعارض‌ها</button></div>
+          <div class="sync-conflict-heading"><div><h3 id="syncConflictHeading">تعارض‌ها و تصمیم‌های خودکار</h3><p class="muted-note">اگر دو دستگاه یک رکورد را متفاوت عوض کنند، نسخه با زمان تغییر جدیدتر به‌صورت خودکار پذیرفته می‌شود و اینجا به زبان ساده نمایش داده می‌شود. فقط در موارد نادر نیاز به انتخاب دستی است.</p></div><button type="button" class="primary-button sync-conflict-open" id="loadSyncConflicts" disabled>نمایش تعارض‌ها و تصمیم‌ها</button></div>
         </section>
         <div id="syncConflicts" style="margin-top:10px"></div>
         <div id="syncStatus" class="form-error" role="status" style="margin-top:8px"></div>
@@ -4264,56 +4264,266 @@ async function renderBackup(host) {
   });
   const loadSyncConflicts = async () => {
     syncConflictButton.disabled = true;
-    syncConflictsHost.textContent = "در حال دریافت جزئیات تعارض‌ها...";
+    syncConflictsHost.textContent = "در حال آماده‌سازی گزارش تعارض‌ها...";
     try {
-      const rows = await AcademyDB.getSyncConflictEvents();
-      if (!rows.length) { syncConflictsHost.textContent = "تعارض بازی برای رسیدگی وجود ندارد."; return; }
-      const batch = rows.slice(0, 100);
-      const details = await AcademyDB.getSyncConflictDetails(batch.map(row => row.eventId));
-      if (!details.length) { syncConflictsHost.textContent = "جزئیاتی برای تعارض‌های این دستگاه از سرور دریافت نشد."; return; }
-      const cards = details.map(item => {
-        const localRow = batch.find(row => String(row.eventId) === String(item.conflictId));
-        const resolved = String(item.status) === "RESOLVED";
-        const storeLabels = {students:"هنرجو",courses:"دوره",venues:"سالن",shifts:"شیفت",sessions:"جلسه",enrollments:"ثبت‌نام",attendance:"حضور و غیاب",financeCharges:"صورتحساب",payments:"پرداخت",expenses:"هزینه",settings:"تنظیمات"};
-        const localPayload = localRow?.payload && typeof localRow.payload === "object" ? localRow.payload : {};
-        const serverPayload = item.latestServerEvent?.payload && typeof item.latestServerEvent.payload === "object" ? item.latestServerEvent.payload : {};
-        const recordName = [localPayload.firstName,localPayload.lastName].filter(Boolean).join(" ") || localPayload.name || serverPayload.name || localPayload.code || item.uid;
-        const changedFields = [...new Set([...Object.keys(localPayload),...Object.keys(serverPayload)])].filter(key => !["_syncUpdatedAt","_syncRefs","updatedAt","createdAt","uid","id","photoDataUrl","photoDriveFileId","photoDriveFolderId"].includes(key) && JSON.stringify(localPayload[key]) !== JSON.stringify(serverPayload[key]));
-        const fieldLabels = {firstName:"نام",lastName:"نام خانوادگی",name:"عنوان",phone:"شماره تماس",birthDate:"تاریخ تولد",status:"وضعیت",shiftIds:"شیفت‌ها",shiftId:"شیفت",courseId:"دوره",venueId:"سالن",date:"تاریخ",startDate:"تاریخ شروع",endDate:"تاریخ پایان",amount:"مبلغ",monthlyFee:"شهریه ماهانه",firstMonthFee:"شهریه ماه اول",sessionFee:"شهریه جلسه",feePeriod:"روش محاسبه شهریه",notes:"توضیحات"};
-        const valueText=value=>{if(value===undefined)return "ثبت نشده";if(value===null)return "خالی";if(Array.isArray(value))return value.map(x=>String(x)).join("، ")||"خالی";if(typeof value==="object")return JSON.stringify(value);return String(value);};
-        const changedText = changedFields.length ? changedFields.slice(0,8).map(key=>fieldLabels[key]||key).join("، ") : "جزئیات تفاوت در دسترس نیست";
-        const differenceRows=changedFields.slice(0,8).map(key=>`<div class="sync-conflict-diff-row"><strong>${escapeHtml(fieldLabels[key]||key)}</strong><small>این دستگاه: ${escapeHtml(valueText(localPayload[key]).slice(0,140))}</small><small>آخرین نسخه سرور: ${escapeHtml(valueText(serverPayload[key]).slice(0,140))}</small></div>`).join("");
-        const conflictReason=String(item.conflictType||"").startsWith("BASE_VERSION_MISMATCH")?"نسخه مبنای تغییر این دستگاه با آخرین نسخه ثبت‌شده در سرور یکسان نیست.":String(item.conflictType||"نوع تعارض در دسترس نیست");
-        const localOperation=!localRow?"رویداد محلی در صف پیدا نشد":localRow.operation==="delete"?"حذف":"ثبت یا ویرایش";
-        const serverOperation=item.latestServerEvent?.operation==="delete"?"حذف":item.latestServerEvent?.operation==="upsert"?"ثبت یا ویرایش":"در دسترس نیست";
-        return `<section class="panel sync-conflict-card" style="margin-top:8px">
-          <strong>${escapeHtml(storeLabels[item.store] || item.store)} · ${escapeHtml(recordName)}</strong>
-          <div class="muted-note">شناسه رکورد: ${escapeHtml(item.uid)} · نسخه پایه دستگاه: ${toPersianDigits(item.baseVersion||0)} · نسخه فعلی سرور: ${toPersianDigits(item.latestServerVersion||0)} · وضعیت: ${resolved?"حل‌شده در سرور":"در انتظار رسیدگی"}</div>
-          <div class="muted-note">علت تعارض: ${escapeHtml(conflictReason)}</div>
-          <div class="muted-note">نوع تغییر این دستگاه: ${localOperation} · آخرین تغییر سرور: ${serverOperation} · فیلدهای متفاوت: ${escapeHtml(changedText)}</div>
-          ${differenceRows?`<div class="sync-conflict-diff-grid">${differenceRows}</div>`:`<div class="muted-note">مقدار فیلدهای متفاوت از دو نسخه قابل استخراج نیست.</div>`}
-          ${resolved?`<button type="button" class="secondary-button" data-resolve-conflict="${escapeHtml(item.conflictId)}" data-resolve-choice="server">اعمال نسخه نهایی سرور روی این دستگاه</button>`:`<div class="button-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button type="button" class="secondary-button" data-resolve-conflict="${escapeHtml(item.conflictId)}" data-resolve-choice="server" ${item.latestServerEvent?"":"disabled"}>پذیرش نسخه سرور</button><button type="button" class="primary-button" data-resolve-conflict="${escapeHtml(item.conflictId)}" data-resolve-choice="local">حفظ نسخه این دستگاه</button></div>${item.latestServerEvent?"":"<div class=\"muted-note\">نسخه نهایی قابل بازیابی از سرور نیست؛ گزینه پذیرش نسخه سرور غیرفعال است.</div>"}`}
+      const storeLabels = {
+        students: "هنرجو", courses: "دوره", venues: "سالن", shifts: "شیفت", sessions: "جلسه",
+        enrollments: "ثبت‌نام", attendance: "حضور و غیاب", financeCharges: "شهریه / صورتحساب",
+        payments: "پرداخت", expenses: "هزینه", audit: "گزارش", settings: "تنظیمات"
+      };
+      const fieldLabels = {
+        firstName: "نام", lastName: "نام خانوادگی", familyName: "نام خانوادگی", name: "عنوان",
+        phone: "شماره تماس", birthDate: "تاریخ تولد", status: "وضعیت", amount: "مبلغ",
+        monthlyFee: "شهریه ماهانه", firstMonthFee: "شهریه ماه اول", sessionFee: "شهریه جلسه",
+        feePeriod: "روش محاسبه شهریه", month: "ماه", date: "تاریخ", description: "شرح",
+        notes: "توضیحات", kind: "نوع", method: "روش پرداخت", deleted: "حذف‌شده", code: "کد"
+      };
+
+      const formatFaDateTime = (iso) => {
+        if (!iso) return "نامشخص";
+        const t = Date.parse(String(iso));
+        if (!Number.isFinite(t)) return String(iso);
+        try {
+          return new Date(t).toLocaleString("fa-IR", { dateStyle: "medium", timeStyle: "medium" });
+        } catch (_) { return String(iso); }
+      };
+
+      const moneyText = (v) => {
+        if (v == null || v === "") return "—";
+        const n = Number(v);
+        if (!Number.isFinite(n)) return String(v);
+        return toPersianDigits(n.toLocaleString("en-US")) + " تومان";
+      };
+
+      const valueText = (value) => {
+        if (value === undefined) return "ثبت نشده";
+        if (value === null) return "خالی";
+        if (typeof value === "boolean") return value ? "بله" : "خیر";
+        if (Array.isArray(value)) return value.map(x => String(x)).join("، ") || "خالی";
+        if (typeof value === "object") return "—";
+        if (typeof value === "number" && Number.isFinite(value)) return moneyText(value);
+        return String(value);
+      };
+
+      let studentsById = new Map();
+      let studentsByUid = new Map();
+      try {
+        const students = await AcademyDB.getAll("students");
+        students.forEach(st => {
+          const nm = typeof fullName === "function" ? fullName(st) : [st.firstName, st.lastName || st.familyName].filter(Boolean).join(" ");
+          if (st.id != null) studentsById.set(Number(st.id), nm);
+          if (st.uid) studentsByUid.set(String(st.uid), nm);
+        });
+      } catch (_) {}
+
+      const studentNameFromPayload = (store, payload) => {
+        if (!payload || typeof payload !== "object") return "";
+        if (store === "students") {
+          return (typeof fullName === "function" ? fullName(payload) : [payload.firstName, payload.lastName || payload.familyName].filter(Boolean).join(" ")) || payload.code || "";
+        }
+        if (payload.studentId != null && studentsById.has(Number(payload.studentId))) {
+          return studentsById.get(Number(payload.studentId));
+        }
+        if (payload._syncRefs && payload._syncRefs.studentId && studentsByUid.has(String(payload._syncRefs.studentId))) {
+          return studentsByUid.get(String(payload._syncRefs.studentId));
+        }
+        return "";
+      };
+
+      const subjectLine = (store, devicePayload, serverPayload) => {
+        const label = storeLabels[store] || "رکورد";
+        const name = studentNameFromPayload(store, devicePayload) || studentNameFromPayload(store, serverPayload);
+        const p = devicePayload || serverPayload || {};
+        const extra = [];
+        if (p.month) extra.push("ماه " + toPersianDigits(String(p.month)));
+        if (p.kind === "prior-balance") extra.push("بدهی دوره قبل");
+        if (p.kind === "session") extra.push("شهریه جلسه");
+        if (p.description) extra.push(String(p.description).slice(0, 40));
+        if (p.name && store !== "students") extra.push(String(p.name));
+        const parts = [label];
+        if (name) parts.push(name);
+        if (extra.length) parts.push(extra.join(" · "));
+        return parts.join(" · ");
+      };
+
+      const diffKeys = (a, b) => {
+        const left = a && typeof a === "object" ? a : {};
+        const right = b && typeof b === "object" ? b : {};
+        const skip = new Set(["_syncUpdatedAt","_syncRefs","_syncVersion","updatedAt","createdAt","uid","id","photoDataUrl","photoDriveFileId","photoDriveFolderId","photoDriveSyncPending","photoDriveSavedAt"]);
+        return [...new Set([...Object.keys(left), ...Object.keys(right)])].filter(k => !skip.has(k) && JSON.stringify(left[k]) !== JSON.stringify(right[k]));
+      };
+
+      const storyParagraph = (store, devicePayload, serverPayload, deviceTime, serverTime, winner) => {
+        const subject = subjectLine(store, devicePayload, serverPayload);
+        const dTime = formatFaDateTime(deviceTime);
+        const sTime = formatFaDateTime(serverTime);
+        const changed = diffKeys(devicePayload, serverPayload);
+        const bits = [];
+        // Prefer amount comparison when present
+        if (devicePayload?.amount != null || serverPayload?.amount != null) {
+          bits.push(`مبلغ روی دستگاه: ${moneyText(devicePayload?.amount)} · مبلغ روی سرور: ${moneyText(serverPayload?.amount)}`);
+        }
+        if (devicePayload?.monthlyFee != null || serverPayload?.monthlyFee != null) {
+          bits.push(`شهریه ماهانه دستگاه: ${moneyText(devicePayload?.monthlyFee)} · سرور: ${moneyText(serverPayload?.monthlyFee)}`);
+        }
+        if (devicePayload?.deleted === true || serverPayload?.deleted === true || changed.includes("deleted")) {
+          const dDel = devicePayload?.deleted === true ? "حذف شده" : "حذف نشده";
+          const sDel = serverPayload?.deleted === true ? "حذف شده" : "حذف نشده";
+          bits.push(`وضعیت حذف — دستگاه: ${dDel} · سرور: ${sDel}`);
+        }
+        // a few other changed fields in plain language
+        changed.filter(k => !["amount","monthlyFee","deleted"].includes(k)).slice(0, 4).forEach(k => {
+          bits.push(`${fieldLabels[k] || k}: دستگاه «${valueText(devicePayload?.[k])}» · سرور «${valueText(serverPayload?.[k])}»`);
+        });
+        if (!bits.length) bits.push("جزئیات تفاوت در دسترس نیست.");
+        let outcome = "";
+        if (winner === "device") outcome = "نتیجه: نسخه دستگاه اعمال شد (زمان تغییر دستگاه جدیدتر بود).";
+        else if (winner === "server") outcome = "نتیجه: نسخه سرور حفظ شد (زمان تغییر سرور جدیدتر بود).";
+        else outcome = "نتیجه: نیاز به انتخاب شما (زمان دو نسخه نزدیک یا یکسان است).";
+        return `تعارض: ${subject}\nدستگاه: ${dTime}\nسرور: ${sTime}\n${bits.join("\n")}\n${outcome}`;
+      };
+
+      // --- Auto-resolved (time-based) ---
+      const autoList = typeof AcademyDB.getAutoResolvedDecisions === "function"
+        ? await AcademyDB.getAutoResolvedDecisions()
+        : [];
+
+      const autoCards = autoList.slice(0, 40).map(item => {
+        const devicePayload = item.devicePayload && typeof item.devicePayload === "object" ? item.devicePayload : {};
+        const serverPayload = item.serverPayload && typeof item.serverPayload === "object" ? item.serverPayload : {};
+        const story = storyParagraph(
+          item.store, devicePayload, serverPayload,
+          item.deviceModifiedAt, item.serverModifiedAt,
+          item.winner === "device" ? "device" : "server"
+        );
+        return `<section class="panel sync-conflict-card" style="margin-top:8px;border-right:3px solid #2e7d32">
+          <strong>حل‌شده خودکار بر اساس زمان</strong>
+          <pre style="white-space:pre-wrap;font-family:inherit;margin:8px 0 0;font-size:0.95em">${escapeHtml(story)}</pre>
+          <div class="muted-note" style="margin-top:8px">اگر با این نتیجه موافق نیستید، همان مورد را در برنامه دوباره ویرایش کنید تا با زمان جدید همگام شود.</div>
         </section>`;
       }).join("");
-      syncConflictsHost.innerHTML = cards + (rows.length>100?`<div class="muted-note">در این نوبت ۱۰۰ تعارض از ${toPersianDigits(rows.length)} مورد نمایش داده شد. پس از رسیدگی، دوباره فهرست را بارگذاری کنید.</div>`:"");
+
+      // --- Open conflicts needing choice ---
+      const rows = await AcademyDB.getSyncConflictEvents();
+      let openCards = "";
+      if (rows.length) {
+        const batch = rows.slice(0, 100);
+        let details = [];
+        try {
+          details = await AcademyDB.getSyncConflictDetails(batch.map(row => row.eventId));
+        } catch (e) {
+          details = [];
+        }
+        openCards = (details.length ? details : batch.map(row => ({
+          conflictId: row.eventId,
+          store: row.store,
+          uid: row.uid,
+          status: "OPEN",
+          latestServerEvent: null
+        }))).map(item => {
+          const localRow = batch.find(row => String(row.eventId) === String(item.conflictId || item.eventId));
+          const localPayload = localRow?.payload && typeof localRow.payload === "object" ? localRow.payload : {};
+          const serverPayload = item.latestServerEvent?.payload && typeof item.latestServerEvent.payload === "object"
+            ? item.latestServerEvent.payload
+            : (item.serverPayload && typeof item.serverPayload === "object" ? item.serverPayload : {});
+          const deviceTime = localPayload._syncUpdatedAt || localPayload.updatedAt || localRow?.createdAt || "";
+          const serverTime = item.latestServerEvent?.modifiedAt || serverPayload._syncUpdatedAt || serverPayload.updatedAt || "";
+          const story = storyParagraph(item.store || localRow?.store, localPayload, serverPayload, deviceTime, serverTime, null);
+          const resolved = String(item.status || "") === "RESOLVED";
+          const cid = String(item.conflictId || localRow?.eventId || "");
+          return `<section class="panel sync-conflict-card" style="margin-top:8px;border-right:3px solid #c62828">
+            <strong>نیاز به تصمیم شما</strong>
+            <pre style="white-space:pre-wrap;font-family:inherit;margin:8px 0;font-size:0.95em">${escapeHtml(story)}</pre>
+            ${resolved
+              ? `<button type="button" class="secondary-button" data-resolve-conflict="${escapeHtml(cid)}" data-resolve-choice="server">اعمال نسخه نهایی سرور روی این دستگاه</button>`
+              : `<div class="button-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+                  <button type="button" class="secondary-button" data-resolve-conflict="${escapeHtml(cid)}" data-resolve-choice="server">بله — نسخه سرور درست است</button>
+                  <button type="button" class="primary-button" data-resolve-conflict="${escapeHtml(cid)}" data-resolve-choice="local">بله — نسخه این دستگاه درست است</button>
+                </div>`}
+          </section>`;
+        }).join("");
+      }
+
+      if (!autoCards && !openCards) {
+        syncConflictsHost.textContent = "تعارض بازی و تصمیم خودکاری برای نمایش وجود ندارد.";
+        return;
+      }
+
+      const clearBtn = `<div class="button-row" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="primary-button" id="bulkResolveByTime">حل همه تعارض‌های باز با قانون زمان</button>
+        <button type="button" class="secondary-button" id="bulkApplyResolvedConflicts">اعمال نتایج حل‌شده روی این دستگاه</button>
+        ${autoList.length ? `<button type="button" class="secondary-button" id="clearAutoResolutions">پاک کردن فهرست تصمیم‌های خودکار</button>` : ""}
+      </div>`;
+
+      syncConflictsHost.innerHTML =
+        (autoCards ? `<h4 style="margin:8px 0 4px">حل‌شده خودکار (زمان جدیدتر برنده)</h4>${autoCards}` : "") +
+        (openCards ? `<h4 style="margin:16px 0 4px">نیاز به انتخاب شما</h4>${openCards}` : "") +
+        clearBtn;
+
+      syncConflictsHost.querySelector("#clearAutoResolutions")?.addEventListener("click", async () => {
+        if (!confirm("فهرست پیام‌های تصمیم خودکار پاک شود؟ (خود داده‌ها تغییر نمی‌کنند)")) return;
+        await AcademyDB.clearAutoResolvedDecisions();
+        await loadSyncConflicts();
+      });
+      syncConflictsHost.querySelector("#bulkResolveByTime")?.addEventListener("click", async () => {
+        if (!confirm("همه تعارض‌های باز روی سرور با قانون «زمان جدیدتر برنده است» حل شوند؟\nموارد نادر با زمان یکسان بعداً دستی می‌مانند.")) return;
+        const btn = syncConflictsHost.querySelector("#bulkResolveByTime");
+        if (btn) btn.disabled = true;
+        syncStatus.textContent = "در حال حل دسته‌ای تعارض‌ها روی سرور با قانون زمان...";
+        try {
+          const serverResult = await AcademyDB.bulkResolveConflictsByTimeOnServer();
+          syncStatus.textContent = `سرور: باز ${toPersianDigits(serverResult.totalOpen||0)} · برنده سرور ${toPersianDigits(serverResult.serverWins||0)} · برنده دستگاه ${toPersianDigits(serverResult.deviceWins||0)}. در حال اعمال روی این دستگاه...`;
+          // همگام‌سازی برای دریافت رویدادهای device-wins
+          try { await AcademyDB.syncNow(); } catch (syncErr) {
+            console.warn("sync after bulk resolve", syncErr);
+          }
+          const localResult = await AcademyDB.bulkClearResolvedLocalConflicts();
+          await refreshSyncQueue();
+          syncStatus.textContent =
+            `حل با قانون زمان انجام شد. سرور: ${toPersianDigits(serverResult.serverWins||0)} به نفع سرور، ${toPersianDigits(serverResult.deviceWins||0)} به نفع دستگاه. ` +
+            `این دستگاه: ${toPersianDigits(localResult.cleared)} از صف خارج شد · هنوز باز/استثنا: ${toPersianDigits(localResult.stillOpen)}.`;
+          await loadSyncConflicts();
+          updateSyncStatusDot();
+        } catch (error) {
+          syncStatus.textContent = `حل دسته‌ای انجام نشد: ${error.message}`;
+          if (btn) btn.disabled = false;
+        }
+      });
+      syncConflictsHost.querySelector("#bulkApplyResolvedConflicts")?.addEventListener("click", async () => {
+        if (!confirm("تعارض‌هایی که روی سرور حل شده‌اند روی این دستگاه اعمال و از صف خارج شوند؟")) return;
+        syncStatus.textContent = "در حال اعمال تعارض‌های حل‌شده...";
+        try {
+          const result = await AcademyDB.bulkClearResolvedLocalConflicts();
+          await refreshSyncQueue();
+          syncStatus.textContent = `انجام شد. پاک‌شده از صف: ${toPersianDigits(result.cleared)} · اعمال روی داده: ${toPersianDigits(result.applied)} · هنوز باز: ${toPersianDigits(result.stillOpen)}`;
+          await loadSyncConflicts();
+          updateSyncStatusDot();
+        } catch (error) {
+          syncStatus.textContent = `اعمال دسته‌ای انجام نشد: ${error.message}`;
+        }
+      });
+
       syncConflictsHost.querySelectorAll("[data-resolve-conflict]").forEach(button => button.addEventListener("click", async () => {
         const conflictId = button.dataset.resolveConflict, choice = button.dataset.resolveChoice;
-        if (choice === "local" && !confirm("نسخه این دستگاه جایگزین نسخه فعلی سرور می‌شود و سپس به همه دستگاه‌ها می‌رسد. ادامه می‌دهید؟")) return;
-        if (choice === "server" && !confirm("اطلاعات این دستگاه با آخرین نسخه سرور جایگزین می‌شود. تغییرات محلی این رکورد کنار گذاشته می‌شوند. ادامه می‌دهید؟")) return;
-        button.disabled = true; syncStatus.textContent = "در حال ثبت نتیجه حل تعارض...";
+        if (choice === "local" && !confirm("نسخه این دستگاه روی سرور می‌نشیند و به بقیه دستگاه‌ها می‌رسد. ادامه؟")) return;
+        if (choice === "server" && !confirm("نسخه سرور روی این دستگاه اعمال می‌شود و تغییر محلی این مورد کنار می‌رود. ادامه؟")) return;
+        button.disabled = true; syncStatus.textContent = "در حال ثبت نتیجه...";
         try {
           await AcademyDB.resolveSyncConflict(conflictId, choice);
-          await logAction("حل تعارض همگام‌سازی", `${conflictId} · ${choice === "server" ? "پذیرش نسخه سرور" : "حفظ نسخه این دستگاه"}`);
+          await logAction("حل تعارض همگام‌سازی", `${conflictId} · ${choice === "server" ? "سرور" : "دستگاه"}`);
           await refreshSyncQueue();
-          syncStatus.textContent = "تعارض با موفقیت حل شد.";
+          syncStatus.textContent = "تعارض حل شد.";
           await loadSyncConflicts();
         } catch (error) {
           syncStatus.textContent = `حل تعارض انجام نشد: ${error.message}`;
           button.disabled = false;
         }
       }));
-    } catch (error) { syncConflictsHost.textContent = `دریافت تعارض‌ها انجام نشد: ${error.message}`; }
-    finally { syncConflictButton.disabled = !canSyncAsManager; }
+    } catch (error) {
+      syncConflictsHost.textContent = `دریافت تعارض‌ها انجام نشد: ${error.message}`;
+    } finally {
+      syncConflictButton.disabled = !canSyncAsManager;
+    }
   };
   syncConflictButton.addEventListener("click", loadSyncConflicts);
   syncRunButton.addEventListener("click", async () => {

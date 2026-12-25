@@ -724,7 +724,7 @@ const AcademyDB = (() => {
     });
   }
 
-  async function markSyncSuperseded(eventIds = []) {
+  async function markSyncSuperseded(eventIds = [], detailsByEventId = {}) {
     if (!Array.isArray(eventIds) || !eventIds.length) return 0;
     const db = await open();
     return new Promise((resolve, reject) => {
@@ -735,9 +735,21 @@ const AcademyDB = (() => {
         const req = store.index("eventId").get(eventId);
         req.onsuccess = () => {
           if (!req.result) return;
+          const detail = detailsByEventId[String(eventId)] || null;
           req.result.status = "superseded";
           req.result.supersededAt = new Date().toISOString();
-          req.result.supersededReason = "server_has_newer_record";
+          req.result.supersededReason = detail?.reason || "server_has_newer_record";
+          if (detail) {
+            req.result.autoResolve = {
+              winner: "server",
+              reason: detail.reason || "server_time_newer",
+              deviceModifiedAt: detail.deviceModifiedAt || "",
+              serverModifiedAt: detail.serverModifiedAt || "",
+              devicePayload: detail.devicePayload || req.result.payload || null,
+              serverPayload: detail.serverPayload || null,
+              recordedAt: new Date().toISOString()
+            };
+          }
           store.put(req.result);
           changed++;
         };
@@ -747,6 +759,105 @@ const AcademyDB = (() => {
       tx.onabort = () => reject(tx.error || new Error("ثبت تغییر قدیمی لغو شد."));
     });
   }
+
+  async function recordAutoResolvedDecisions(items = []) {
+    if (!Array.isArray(items) || !items.length) return 0;
+    const existing = (await getSyncMeta("recentAutoResolutions")) || [];
+    const list = Array.isArray(existing) ? existing.slice() : [];
+    const now = new Date().toISOString();
+    items.forEach(item => {
+      if (!item || !item.eventId) return;
+      list.unshift({
+        eventId: String(item.eventId),
+        store: String(item.store || ""),
+        uid: String(item.uid || ""),
+        operation: String(item.operation || "upsert"),
+        winner: item.winner === "device" ? "device" : "server",
+        reason: String(item.reason || ""),
+        deviceModifiedAt: String(item.deviceModifiedAt || ""),
+        serverModifiedAt: String(item.serverModifiedAt || ""),
+        devicePayload: item.devicePayload && typeof item.devicePayload === "object" ? item.devicePayload : null,
+        serverPayload: item.serverPayload && typeof item.serverPayload === "object" ? item.serverPayload : null,
+        recordedAt: now
+      });
+    });
+    await setSyncMeta("recentAutoResolutions", list.slice(0, 50));
+    return items.length;
+  }
+
+  async function getAutoResolvedDecisions() {
+    const list = await getSyncMeta("recentAutoResolutions");
+    return Array.isArray(list) ? list : [];
+  }
+
+  async function clearAutoResolvedDecisions() {
+    await setSyncMeta("recentAutoResolutions", []);
+    return true;
+  }
+
+  /** درخواست حل دسته‌ای همه تعارض‌های باز سرور با قانون زمان (از برنامه). */
+  async function bulkResolveConflictsByTimeOnServer() {
+    const endpoint = await getSyncEndpoint();
+    if (!endpoint) throw new Error("نشانی سرویس همگام‌سازی تنظیم نشده است.");
+    const result = await callSyncApi({ action: "syncV2.bulkResolveByTime" }, endpoint);
+    if (!result || result.ok !== true) {
+      throw new Error(result?.error || result?.message || "حل دسته‌ای روی سرور ناموفق بود.");
+    }
+    return result;
+  }
+
+  /** پس از حل دسته‌ای روی سرور: تعارض‌های محلی حل‌شده را با نسخه نهایی سرور هم‌تراز و از صف conflict خارج می‌کند. */
+  async function bulkClearResolvedLocalConflicts() {
+    const rows = await getSyncConflictEvents();
+    if (!rows.length) return { cleared: 0, stillOpen: 0, applied: 0 };
+    const ids = rows.map(r => r.eventId).slice(0, 200);
+    let details = [];
+    try {
+      details = await getSyncConflictDetails(ids);
+    } catch (e) {
+      throw new Error("دریافت وضعیت تعارض‌ها از سرور ناموفق بود: " + (e && e.message || e));
+    }
+    const byId = new Map(details.map(d => [String(d.conflictId), d]));
+    let cleared = 0, stillOpen = 0, applied = 0;
+    for (const row of rows) {
+      const detail = byId.get(String(row.eventId));
+      if (!detail) { stillOpen++; continue; }
+      if (String(detail.status) === "RESOLVED") {
+        const latest = detail.latestServerEvent;
+        if (latest && latest.payload) {
+          await applyResolvedConflictState(
+            detail.store,
+            detail.uid,
+            latest.operation || "upsert",
+            latest.payload,
+            Number(latest.recordVersion) || Number(detail.latestServerVersion) || 0,
+            detail.resolution?.eventId || row.eventId,
+            "server"
+          );
+          applied++;
+        } else {
+          // فقط وضعیت محلی را ببند
+          const db = await open();
+          await runTransaction(db, ["syncOutbox"], "readwrite", tx => {
+            const store = tx.objectStore("syncOutbox");
+            const req = store.index("eventId").get(row.eventId);
+            req.onsuccess = () => {
+              if (!req.result) return;
+              req.result.status = "resolved";
+              req.result.resolvedAt = new Date().toISOString();
+              req.result.resolvedBy = "bulk_server_time_lww";
+              store.put(req.result);
+            };
+          });
+        }
+        cleared++;
+      } else {
+        stillOpen++;
+      }
+    }
+    return { cleared, stillOpen, applied };
+  }
+
 
   async function markSyncConflicts(eventIds = []) {
     if (!Array.isArray(eventIds) || !eventIds.length) return 0;
@@ -1432,10 +1543,20 @@ const AcademyDB = (() => {
       const accepted = [ ...(result.acceptedEventVersions || []), ...(result.duplicateEventVersions || []) ];
       const conflictIds = Array.isArray(result.conflictEventIds) ? result.conflictEventIds : [];
       const supersededIds = Array.isArray(result.supersededEventIds) ? result.supersededEventIds : [];
+      const autoResolvedList = Array.isArray(result.autoResolved) ? result.autoResolved : [];
+      const autoByEventId = {};
+      autoResolvedList.forEach(item => {
+        if (item && item.eventId) autoByEventId[String(item.eventId)] = item;
+      });
 
       const acceptedCount = accepted.length ? await markSyncAccepted(accepted) : 0;
       const conflictCount = conflictIds.length ? await markSyncConflicts(conflictIds) : 0;
-      const supersededCount = supersededIds.length ? await markSyncSuperseded(supersededIds) : 0;
+      const supersededCount = supersededIds.length
+        ? await markSyncSuperseded(supersededIds, autoByEventId)
+        : 0;
+      if (autoResolvedList.length) {
+        await recordAutoResolvedDecisions(autoResolvedList);
+      }
 
       if (acceptedCount !== accepted.length || conflictCount !== conflictIds.length || supersededCount !== supersededIds.length) {
         throw new Error("تعداد تأییدهای ثبت‌شده با پاسخ سرور برابر نیست؛ صف محلی برای بررسی حفظ شد.");
@@ -1564,6 +1685,10 @@ const AcademyDB = (() => {
     getSyncConflictEvents,
     getSyncConflictDetails,
     resolveSyncConflict,
+    getAutoResolvedDecisions,
+    clearAutoResolvedDecisions,
+    bulkResolveConflictsByTimeOnServer,
+    bulkClearResolvedLocalConflicts,
     syncNow,
     applyRemoteEvents,
     getSyncMeta,
