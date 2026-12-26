@@ -38,7 +38,7 @@ if(typeof MutationObserver!=="undefined"){
   window.visualViewport?.addEventListener("scroll", update);
 })();
 
-const APP_VERSION = "3.1.2";
+const APP_VERSION = "3.1.0";
 window.KARAMATLOO_APP_VERSION = APP_VERSION;
 /** نسل داده عملیاتی. با تغییر این مقدار، دستگاه‌های نسخه جدید یک‌بار داده محلی ناسازگار را کنار می‌گذارند و Snapshot سرور را می‌گیرند. */
 const DATA_GENERATION = 3;
