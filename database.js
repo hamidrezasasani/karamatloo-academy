@@ -1712,7 +1712,7 @@ const AcademyDB = (() => {
     clearForNewGeneration,
     getAll: name => request(name, "readonly", s => s.getAll()),
     get: (name, key) => request(name, "readonly", s => s.get(key)),
-    put: async (name, value) => {
+        put: async (name, value) => {
       const db = await open();
       const record = { ...value };
       if (!record.uid && record.id != null) { const old = await request(name, "readonly", s => s.get(record.id)); if (old?.uid) record.uid = old.uid; }
@@ -1720,26 +1720,28 @@ const AcademyDB = (() => {
       record._syncUpdatedAt = new Date().toISOString();
       return runTransaction(db, [...new Set([name, ...SYNCABLE_STORES, "syncOutbox"])], "readwrite", tx => {
         const req = tx.objectStore(name).put(record);
-        req.onsuccess = () => { record.id = req.result; enqueueInTransaction(tx, name, record, "upsert"); };
+        req.onsuccess = () => {
+          record.id = req.result;
+          enqueueInTransaction(tx, name, record, "upsert");
+          try { window.dispatchEvent(new CustomEvent("academy-local-change")); } catch (_) {}
+        };
         return record;
-      }).then((id) => {
-        try { window.dispatchEvent(new CustomEvent("academy-local-change", { detail: { store: name, operation: "upsert" } })); } catch (_) {}
-        return id;
-      });
+      }).then(() => record.id);
     },
-    add: async (name, value) => {
+        add: async (name, value) => {
       const db = await open();
       const record = { ...value, uid: value.uid || makeUid(), _syncUpdatedAt: new Date().toISOString() };
       return runTransaction(db, [...new Set([name, ...SYNCABLE_STORES, "syncOutbox"])], "readwrite", tx => {
         const req = tx.objectStore(name).add(record);
-        req.onsuccess = () => { record.id = req.result; enqueueInTransaction(tx, name, record, "upsert"); };
+        req.onsuccess = () => {
+          record.id = req.result;
+          enqueueInTransaction(tx, name, record, "upsert");
+          try { window.dispatchEvent(new CustomEvent("academy-local-change")); } catch (_) {}
+        };
         return record;
-      }).then((id) => {
-        try { window.dispatchEvent(new CustomEvent("academy-local-change", { detail: { store: name, operation: "upsert" } })); } catch (_) {}
-        return id;
-      });
+      }).then(() => record.id);
     },
-    delete: async (name, key) => {
+        delete: async (name, key) => {
       const db = await open();
       return new Promise((resolve, reject) => {
         const tx = db.transaction([...new Set([name, ...SYNCABLE_STORES, "syncOutbox"])], "readwrite");
@@ -1752,13 +1754,9 @@ const AcademyDB = (() => {
           existed = true;
           enqueueInTransaction(tx, name, old, "delete");
           store.delete(key);
+          try { window.dispatchEvent(new CustomEvent("academy-local-change")); } catch (_) {}
         };
-        tx.oncomplete = () => {
-          if (existed) {
-            try { window.dispatchEvent(new CustomEvent("academy-local-change", { detail: { store: name, operation: "delete" } })); } catch (_) {}
-          }
-          resolve(existed ? key : undefined);
-        };
+        tx.oncomplete = () => resolve(existed ? key : undefined);
         tx.onerror = () => reject(tx.error || new Error("حذف رکورد ناموفق بود."));
         tx.onabort = () => reject(tx.error || new Error("حذف رکورد و ثبت رویداد آن هم‌زمان انجام نشد."));
       });
