@@ -38,13 +38,14 @@ if(typeof MutationObserver!=="undefined"){
   window.visualViewport?.addEventListener("scroll", update);
 })();
 
-const APP_VERSION = "3.1.0";
+const APP_VERSION = "3.1.2";
 window.KARAMATLOO_APP_VERSION = APP_VERSION;
 /** نسل داده عملیاتی. با تغییر این مقدار، دستگاه‌های نسخه جدید یک‌بار داده محلی ناسازگار را کنار می‌گذارند و Snapshot سرور را می‌گیرند. */
 const DATA_GENERATION = 3;
 window.KARAMATLOO_DATA_GENERATION = DATA_GENERATION;
 const GOOGLE_OAUTH_CLIENT_ID = "754511057778-kkh9ovhb6k6pbegake3se73cprqscvmq.apps.googleusercontent.com";
 const GOOGLE_DRIVE_BACKUP_FOLDER_ID = "1dxy2TthJ3qjdgQyc3b0MaCKi0XlzG5w4";
+const DEFAULT_REFERENCE_BACKUP_FILE_ID = "16qBmw54-rmTPCldkHD0M0xOo19FPNaXk";
 let managerAuthStatusMessage = "";
 /** وضعیت مهاجرت نسل: null = آماده؛ در غیر این صورت 'checking' | 'wiping' | 'waiting_server' | 'applying' | 'error' */
 let generationMigrationState = null;
@@ -755,120 +756,45 @@ async function ensureDataGenerationReady(forceRetry = false) {
   }
 
   const localGen = await getLocalDataGeneration();
+  const lastAppVersion = await AcademyDB.getSyncMeta("clientAppVersion");
+  const sourceReady = await AcademyDB.getSyncMeta("dataSourceReady");
 
-  if (localGen === DATA_GENERATION && !forceRetry) {
+  // نسل درست + منبع داده قبلاً انتخاب شده → ادامه عادی
+  if (localGen === DATA_GENERATION && lastAppVersion === APP_VERSION && sourceReady === true && !forceRetry) {
     generationMigrationState = null;
     generationMigrationMessage = "";
     return true;
   }
 
+  // نیاز به پاک‌سازی محلی و انتخاب دستی منبع (سرور خودکار پر نمی‌شود)
   if (!currentUser || currentUser.role !== "admin") {
     generationMigrationState = "error";
-    generationMigrationMessage =
-      "برای دریافت اطلاعات مرجع باید با حساب مدیر وارد شوید.";
-    renderGenerationMigrationScreen();
-    return false;
-  }
-
-  if (!navigator.onLine) {
-    generationMigrationState = "waiting_server";
-    generationMigrationMessage =
-      "برای دریافت اطلاعات مرجع اتصال اینترنت لازم است.";
+    generationMigrationMessage = "برای آماده‌سازی داده باید با حساب مدیر وارد شوید.";
     renderGenerationMigrationScreen();
     return false;
   }
 
   try {
-    // نگهداری کاربر مدیر در حافظه پیش از پاک‌سازی
-    const migrationUser = currentUser;
-
-    generationMigrationState = "checking";
-    generationMigrationMessage = "در حال تأیید هویت مدیر...";
-    renderGenerationMigrationScreen();
-
-    // اطمینان از وجود نشست معتبر پیش از پاک‌سازی
-    let managerSession = await AcademyDB.getManagerSession();
-
-    if (
-      managerSession &&
-      String(managerSession.managerId) !== String(migrationUser.uid)
-    ) {
-      await AcademyDB.clearManagerSession();
-      managerSession = null;
-    }
-
-    if (!managerSession) {
-      managerSession = await AcademyDB.managerLogin(migrationUser);
-    }
-
-    if (
-      !managerSession ||
-      String(managerSession.managerId) !== String(migrationUser.uid)
-    ) {
-      throw new Error("نشست معتبر مدیر ایجاد نشد.");
-    }
-
-    generationMigrationState = "applying";
-    generationMigrationMessage =
-      "در حال متوقف‌کردن همگام‌سازی...";
-    renderGenerationMigrationScreen();
-
-    
-
     generationMigrationState = "wiping";
-    generationMigrationMessage =
-      "در حال پاک‌سازی اطلاعات قدیمی دستگاه...";
+    generationMigrationMessage = "در حال پاک‌سازی اطلاعات محلی (حساب‌های کاربری حفظ می‌شوند)...";
     renderGenerationMigrationScreen();
 
-    // ابتدا پاک‌سازی کامل اطلاعات عملیاتی دستگاه
     await AcademyDB.clearForNewGeneration();
-
-    generationMigrationState = "applying";
-    generationMigrationMessage =
-      "در حال دریافت اطلاعات مرجع از سرور...";
-    renderGenerationMigrationScreen();
-
-    // سپس دریافت Snapshot با کاربر حفظ‌شده در حافظه
-    const snapshot = await AcademyDB.getFullSnapshot(migrationUser);
-
-    if (
-      !snapshot ||
-      typeof snapshot !== "object" ||
-      !snapshot.stores
-    ) {
-      throw new Error("اطلاعات دریافتی از سرور معتبر نیست.");
-    }
-
-    generationMigrationMessage =
-      "در حال نصب اطلاعات مرجع...";
-    renderGenerationMigrationScreen();
-
-    const installed = await AcademyDB.installGenerationSnapshot(
-      snapshot,
-      DATA_GENERATION
-    );
-
-    if (!installed || installed.installed !== true) {
-      throw new Error("نصب اطلاعات مرجع تأیید نشد.");
-    }
+    await AcademyDB.setSyncMeta("dataSourceReady", false);
+    await AcademyDB.setSyncMeta("clientAppVersion", APP_VERSION);
+    await AcademyDB.setSyncMeta("dataGeneration", DATA_GENERATION);
 
     generationMigrationState = null;
     generationMigrationMessage = "";
+    managerAuthStatusMessage = "اطلاعات محلی پاک شد. منبع داده را از صفحه پشتیبان‌گیری انتخاب کنید (آفلاین، درایو یا سرور). همگام‌سازی تا انتخاب منبع خاموش است.";
 
-    managerAuthStatusMessage =
-      `اطلاعات مرجع نسل ${DATA_GENERATION} با موفقیت دریافت شد.`;
-
+    currentPage = "backup";
     renderApp();
     return true;
-
   } catch (error) {
-    console.error("Generation migration failed:", error);
-
+    console.error("Local reset for data source selection failed:", error);
     generationMigrationState = "error";
-    generationMigrationMessage =
-      "دریافت اطلاعات مرجع انجام نشد: " +
-      String(error?.message || error);
-
+    generationMigrationMessage = "پاک‌سازی محلی انجام نشد: " + (error && error.message || error);
     renderGenerationMigrationScreen();
     return false;
   }
@@ -881,6 +807,10 @@ async function ensureDataGenerationReady(forceRetry = false) {
 async function runAutomaticSync() {
   if (generationMigrationState) return;
   if (automaticSyncBusy || !currentUser || currentUser.role !== "admin" || !navigator.onLine) return;
+  try {
+    const sourceReady = await AcademyDB.getSyncMeta("dataSourceReady");
+    if (sourceReady !== true) return; // تا انتخاب منبع داده، همگام‌سازی نشود
+  } catch (_) { return; }
   automaticSyncBusy = true;
   try {
     let managerSession = await AcademyDB.getManagerSession();
@@ -994,7 +924,7 @@ function renderLogin(message="", error="") {
           <div class="form-error">${escapeHtml(error)}</div>
           <button class="primary-button" type="submit">ورود به برنامه</button>
         </form>
-        <p class="muted-note">همکاران با حساب خود به‌صورت محلی وارد می‌شوند؛ همگام‌سازی آنلاین فقط برای مدیر مرکزی فعال است.</p>
+        <p class="muted-note">مدیران ثبت‌شده در سرور می‌توانند با همان نام کاربری و رمز وارد شوند؛ در صورت نیاز حساب روی دستگاه از سرور فراهم می‌شود. همگام‌سازی آنلاین برای مدیر مرکزی است.</p>
       </section>
     </main>`;
   document.getElementById("loginForm").addEventListener("submit", async e => {
@@ -1008,8 +938,61 @@ function renderLogin(message="", error="") {
       const users = await AcademyDB.getAll("users");
       let user = users.find(u => String(u.username || "").trim().toLowerCase() === username);
       if (user && user.active === false) return renderLogin("", "این حساب کاربری غیرفعال است.");
+
+      // اگر حساب روی این دستگاه نیست، از سرور با نام کاربری/رمز مدیر فعال فراهم شود
+      if (!user && navigator.onLine) {
+        try {
+          const endpoint = await AcademyDB.getSyncEndpoint();
+          if (endpoint) {
+            let creds = null;
+            try {
+              creds = await AcademyDB.fetchManagerCredentials(username);
+            } catch (credErr) {
+              const msg = String(credErr?.message || credErr);
+              if (msg.includes("account_not_found") || msg.includes("no_accounts")) {
+                // ادامه: شاید حساب فقط محلی باشد یا در سرور active نباشد
+                console.warn("Manager not on server or inactive:", msg);
+              } else {
+                console.warn("fetchManagerCredentials:", msg);
+              }
+            }
+            if (creds?.ok && creds.salt && creds.hash && creds.uid) {
+              const check = await hashPassword(password, String(creds.salt));
+              if (String(check.hash).toLowerCase() !== String(creds.hash).toLowerCase()) {
+                return renderLogin("", "نام کاربری یا رمز عبور نادرست است.");
+              }
+              let displayName = username;
+              try {
+                const status = await AcademyDB.getManagerAuthStatus();
+                const managers = Array.isArray(status?.managers) ? status.managers : [];
+                const found = managers.find(m => String(m.username || "").trim().toLowerCase() === username);
+                if (found?.displayName) displayName = String(found.displayName);
+              } catch (_) {}
+              const id = await AcademyDB.add("users", {
+                displayName,
+                username,
+                salt: String(creds.salt),
+                hash: String(creds.hash),
+                uid: String(creds.uid),
+                role: "admin",
+                active: true,
+                createdAt: new Date().toISOString(),
+                provisionedFromServer: true
+              });
+              user = await AcademyDB.get("users", id);
+              if (user && !user.displayName) {
+                user = { ...user, displayName };
+                await AcademyDB.putLocalUser(user);
+              }
+            }
+          }
+        } catch (provisionErr) {
+          console.warn("Server manager provision on login failed:", provisionErr);
+        }
+      }
+
       if (!user) {
-        if (users.length || username !== "zk1") return renderLogin("", "این حساب روی این دستگاه ثبت نشده است؛ ابتدا از مدیر بخواهید فایل پشتیبان کاربران را بازیابی کند.");
+        if (users.length || username !== "zk1") return renderLogin("", "این حساب روی این دستگاه ثبت نشده است و در فهرست مدیران سرور هم یافت نشد (یا آفلاین هستید).");
         // First local bootstrap remains available only on a truly empty device.
         const credentials = await hashPassword(password);
         const id = await AcademyDB.add("users", {
@@ -1022,6 +1005,32 @@ function renderLogin(message="", error="") {
         if (!user.salt || !user.hash) return renderLogin("", "اطلاعات ورود محلی ناقص است؛ برای حفظ داده‌ها، حساب را حذف نکنید.");
         const result = await hashPassword(password, user.salt);
         if (result.hash !== user.hash) return renderLogin("", "نام کاربری یا رمز عبور نادرست است.");
+        // همگام‌سازی شناسه/هش با سرور تا خطای «شناسه دیگری تعلق دارد» و mismatch برطرف شود
+        if (navigator.onLine && user.role === "admin") {
+          try {
+            const creds = await AcademyDB.fetchManagerCredentials(username);
+            if (creds?.ok && creds.salt && creds.hash && creds.uid) {
+              const check = await hashPassword(password, String(creds.salt));
+              if (String(check.hash).toLowerCase() === String(creds.hash).toLowerCase()) {
+                if (
+                  String(user.uid) !== String(creds.uid) ||
+                  String(user.hash).toLowerCase() !== String(creds.hash).toLowerCase() ||
+                  String(user.salt) !== String(creds.salt)
+                ) {
+                  user = {
+                    ...user,
+                    uid: String(creds.uid),
+                    salt: String(creds.salt),
+                    hash: String(creds.hash)
+                  };
+                  await AcademyDB.putLocalUser(user);
+                }
+              }
+            }
+          } catch (syncUidErr) {
+            console.warn("Could not align local manager uid with server:", syncUidErr);
+          }
+        }
       }
       if (!user.uid) {
         user = { ...user, uid: (globalThis.crypto && crypto.randomUUID) ? crypto.randomUUID() : "u-" + Date.now().toString(36) + Math.random().toString(36).slice(2) };
@@ -1513,17 +1522,22 @@ async function renderPage() {
     const activeEnrollments=enrollments;
     const shiftIdsForHome=en=>Array.isArray(en.shiftIds)&&en.shiftIds.length?en.shiftIds.map(Number):(en.shiftId!=null?[Number(en.shiftId)]:[]);
     const scheduledTodayShifts=shifts.filter(sh=>{
-      if(sh.status==="inactive" || !shiftOccursOn(sh,today))return false;
+      // شیفت حذف‌شده یا غیرفعال (مثلاً بعد از تغییر سالن) در لیست امروز نیاید
+      if(sh.deletedAt || sh.status==="inactive" || sh.status==="paused")return false;
+      if(!shiftOccursOn(sh,today))return false;
       const course=courses.find(c=>Number(c.id)===Number(sh.courseId));
-      if(course && course.status && course.status!=="active")return false;
+      if(course && (course.deletedAt || (course.status && course.status!=="active")))return false;
+      const venue=venues.find(v=>Number(v.id)===Number(sh.venueId));
+      if(venue && venue.deletedAt)return false;
       return courseIncludesDate(course,today);
     });
     const todayShifts=scheduledTodayShifts.filter(sh=>{
       const course=courses.find(c=>Number(c.id)===Number(sh.courseId));
+      // بدون هنرجوی واجد شرایط امروز نمایش داده نشود (شیفت خالی/غیرفعال عملی)
+      const eligibleIds=new Set(activeEnrollments.filter(en=>shiftIdsForHome(en).includes(Number(sh.id))&&enrollmentAllowsAttendance(en,sh,course,todayKey)).map(en=>Number(en.studentId)));
+      if(!eligibleIds.size)return false;
       const session=sessions.find(x=>Number(x.shiftId)===Number(sh.id)&&x.date===todayKey&&x.status!=="cancelled");
       if(!session)return true;
-      const eligibleIds=new Set(activeEnrollments.filter(en=>shiftIdsForHome(en).includes(Number(sh.id))&&enrollmentAllowsAttendance(en,sh,course,todayKey)).map(en=>Number(en.studentId)));
-      if(!eligibleIds.size)return true;
       const recordedIds=new Set(allAttendance.filter(a=>Number(a.sessionId)===Number(session.id)&&a.studentId!=null&&a.status!=="unmarked").map(a=>Number(a.studentId)));
       return [...eligibleIds].some(id=>!recordedIds.has(id));
     }).sort((a,b)=>String(a.startTime||"").localeCompare(String(b.startTime||"")));
@@ -1605,7 +1619,7 @@ async function renderPage() {
       const state=session?.status==="cancelled"?"جلسه لغو شده":session?"جلسه ثبت شده":"برنامه امروز";
       return `<article class="today-shift-card"><div class="today-shift-info"><strong>${escapeHtml(sh.startTime||"--:--")} تا ${escapeHtml(sh.endTime||"--:--")}</strong><span>${escapeHtml(sh.name||"شیفت والیبال")} · ${escapeHtml(venue?.name||"سالن نامشخص")}</span><small>${escapeHtml(course?.name||"دوره نامشخص")} · ${toPersianDigits(count)} هنرجو · ${state}</small></div><button type="button" class="small-primary" data-start-shift="${sh.id}">حضور و غیاب</button></article>`;
     }).join(""):`<p class="empty-state">برای امروز شیفتی در برنامه هفتگی ثبت نشده است.</p>`;
-    const homeWelcomeName=currentUser?.displayName||"زینب کرامتلو";
+    const homeWelcomeName=(currentUser?.displayName && String(currentUser.displayName).trim()) || currentUser?.username || "مدیر";
     host.innerHTML = `
       <div class="home-welcome-row"><p class="welcome">${escapeHtml(homeWelcomeName)}، خوش آمدید</p><button class="reminder-bell" id="reminderBell" aria-label="بدهکاران شیفت‌های امروز">🔔<span class="reminder-count">${toPersianDigits(todayDebtorRows.length)}</span></button></div>
       <section class="home-stats-grid" aria-label="خلاصه امروز">
@@ -4177,6 +4191,29 @@ async function renderBackup(host) {
   let canSyncAsManager = false;
   host.innerHTML = `
     <div class="page-heading"><h2>پشتیبان‌گیری</h2><div class="muted-note">انتقال و خروجی اطلاعات</div></div>
+    <section class="panel" id="dataSourceGatePanel" style="border:2px solid #16834c">
+      <h2>انتخاب منبع داده (اولویت: آفلاین ← درایو ← سرور)</h2>
+      <p class="muted-note" id="dataSourceGateNote">اگر اطلاعات محلی پاک شده یا نسخه برنامه عوض شده، ابتدا یکی از منابع زیر را انتخاب کنید. تا قبل از انتخاب، همگام‌سازی خودکار با سرور انجام نمی‌شود.</p>
+      <div class="button-row" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px">
+        <button type="button" class="primary-button" id="recoverFromOfflineFile">۱) دریافت از فایل آفلاین</button>
+        <button type="button" class="secondary-button" id="recoverFromDriveFile">۲) دریافت از Google Drive</button>
+        <button type="button" class="secondary-button" id="recoverFromServer">۳) دریافت از سرور زنده</button>
+      </div>
+      <label class="field" style="margin-top:12px"><span>شناسه فایل Drive (در صورت نیاز)</span>
+        <input id="recoverDriveFileId" dir="ltr" value="${DEFAULT_REFERENCE_BACKUP_FILE_ID}" placeholder="fileId">
+      </label>
+      <div class="form-error" id="dataSourceGateStatus" role="status" style="margin-top:8px"></div>
+    </section>
+    <section class="panel" id="ownerServerRebuildPanel">
+      <h2>مالک سیستم · بازسازی سرور از فایل پشتیبان</h2>
+      <p class="muted-note">فقط با تأیید حساب گوگل مالک. سرور خالی می‌شود و از فایل پشتیبان Drive دوباره پر می‌شود. حساب‌های مدیر سرور حفظ می‌شوند.</p>
+      <label class="field"><span>شناسه فایل پشتیبان Drive</span>
+        <input id="ownerRebuildFileId" dir="ltr" value="${DEFAULT_REFERENCE_BACKUP_FILE_ID}">
+      </label>
+      <button type="button" class="danger-button" id="beginOwnerServerRebuild">تأیید مالک و بازسازی سرور</button>
+      <div id="ownerRebuildGoogleArea" hidden style="margin-top:10px"><div id="ownerRebuildGoogleButton"></div></div>
+      <div class="form-error" id="ownerRebuildStatus" role="status" style="margin-top:8px"></div>
+    </section>
     <div class="management-tabs backup-tabs" role="tablist" aria-label="بخش‌های پشتیبان‌گیری"><button type="button" class="active" data-backup-tab="backup">پشتیبان آفلاین</button><button type="button" data-backup-tab="online">Google Drive</button><button type="button" data-backup-tab="sync">همگام‌سازی و رفع تعارض</button><button type="button" data-backup-tab="cleanup" hidden>مدیریت اطلاعات</button></div>
     <div class="backup-tab-panel" data-backup-panel="backup">
     <section class="panel">
@@ -4234,6 +4271,132 @@ async function renderBackup(host) {
     </section></div><div class="form-error" id="backupMessage" role="status"></div>`;
 
   host.querySelectorAll("[data-backup-tab]").forEach(tab=>tab.addEventListener("click",()=>{const key=tab.dataset.backupTab;host.querySelectorAll("[data-backup-tab]").forEach(x=>x.classList.toggle("active",x===tab));host.querySelectorAll("[data-backup-panel]").forEach(panel=>panel.hidden=panel.dataset.backupPanel!==key);}));
+
+  // وضعیت دروازه منبع داده
+  void (async () => {
+    try {
+      const ready = await AcademyDB.getSyncMeta("dataSourceReady");
+      const note = host.querySelector("#dataSourceGateNote");
+      const panel = host.querySelector("#dataSourceGatePanel");
+      if (ready === true) {
+        if (note) note.textContent = "منبع داده قبلاً انتخاب شده است. در صورت نیاز می‌توانید دوباره از یکی از گزینه‌ها داده را دریافت کنید.";
+        if (panel) panel.style.borderColor = "#cbd5e1";
+      } else {
+        if (note) note.textContent = "همگام‌سازی خودکار خاموش است تا منبع داده را انتخاب کنید (آفلاین، درایو یا سرور).";
+      }
+    } catch (_) {}
+  })();
+
+  const gateStatus = host.querySelector("#dataSourceGateStatus");
+  const markSourceReady = async (label) => {
+    await AcademyDB.setSyncMeta("dataSourceReady", true);
+    await AcademyDB.setSyncMeta("clientAppVersion", APP_VERSION);
+    await AcademyDB.setSyncMeta("dataGeneration", DATA_GENERATION);
+    if (gateStatus) {
+      gateStatus.style.color = "#16834c";
+      gateStatus.textContent = (label || "منبع داده") + " اعمال شد. همگام‌سازی از این پس مجاز است.";
+    }
+  };
+
+  host.querySelector("#recoverFromOfflineFile")?.addEventListener("click", () => {
+    host.querySelector('[data-backup-tab="backup"]')?.click();
+    const fileInput = host.querySelector("#backupFile");
+    if (gateStatus) gateStatus.textContent = "فایل آفلاین را از بخش «پشتیبان آفلاین» انتخاب و بازیابی کنید؛ پس از موفقیت منبع داده ثبت می‌شود.";
+    fileInput?.scrollIntoView({ behavior: "smooth", block: "center" });
+    fileInput?.click();
+  });
+
+  host.querySelector("#recoverFromDriveFile")?.addEventListener("click", async () => {
+    const fileId = String(host.querySelector("#recoverDriveFileId")?.value || DEFAULT_REFERENCE_BACKUP_FILE_ID).trim();
+    if (!fileId) { if (gateStatus) gateStatus.textContent = "شناسه فایل Drive لازم است."; return; }
+    if (gateStatus) gateStatus.textContent = "در حال دریافت فایل از Google Drive...";
+    try {
+      const token = await new Promise((resolve, reject) => {
+        requestGoogleToken((tok, err) => err ? reject(new Error(err)) : resolve(tok));
+      });
+      const res = await fetch("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(fileId) + "?alt=media", {
+        headers: { Authorization: "Bearer " + token }
+      });
+      if (!res.ok) throw new Error("دریافت فایل Drive ناموفق: " + res.status);
+      const text = await res.text();
+      const backup = JSON.parse(text);
+      if (!confirm("اطلاعات این فایل با داده فعلی دستگاه ادغام شود؟")) return;
+      await AcademyDB.saveLocalSnapshot();
+      const stats = await AcademyDB.importAll(backup);
+      await markSourceReady("فایل Google Drive");
+      alert("دریافت از Drive انجام شد.\nجدید: " + (stats.added + stats.userAdded) + " · به‌روز: " + stats.updated);
+      renderApp();
+    } catch (error) {
+      if (gateStatus) { gateStatus.style.color = "#b42318"; gateStatus.textContent = error.message || String(error); }
+    }
+  });
+
+  host.querySelector("#recoverFromServer")?.addEventListener("click", async () => {
+    if (!confirm("اطلاعات عملیاتی محلی پاک و Snapshot زنده سرور نصب شود؟ حساب‌های کاربری حفظ می‌شوند.")) return;
+    if (gateStatus) gateStatus.textContent = "در حال دریافت Snapshot از سرور...";
+    try {
+      await AcademyDB.clearForNewGeneration();
+      const snapshot = await AcademyDB.getFullSnapshot(currentUser);
+      if (!snapshot || !snapshot.stores) throw new Error("Snapshot سرور معتبر نیست.");
+      const installed = await AcademyDB.installGenerationSnapshot(snapshot, DATA_GENERATION);
+      if (!installed || installed.installed !== true) throw new Error("نصب Snapshot تأیید نشد.");
+      await markSourceReady("سرور زنده");
+      alert("دریافت از سرور انجام شد.");
+      currentPage = "home";
+      renderApp();
+    } catch (error) {
+      if (gateStatus) { gateStatus.style.color = "#b42318"; gateStatus.textContent = error.message || String(error); }
+    }
+  });
+
+  // پس از ادغام موفق فایل آفلاین، منبع داده را آماده علامت بزن
+  const applyBackupBtn = host.querySelector("#applyBackup");
+  if (applyBackupBtn) {
+    const prevHandlerNote = true;
+  }
+
+  // مالک: بازسازی سرور
+  host.querySelector("#beginOwnerServerRebuild")?.addEventListener("click", async () => {
+    const statusNode = host.querySelector("#ownerRebuildStatus");
+    const area = host.querySelector("#ownerRebuildGoogleArea");
+    const googleButton = host.querySelector("#ownerRebuildGoogleButton");
+    const fileId = String(host.querySelector("#ownerRebuildFileId")?.value || DEFAULT_REFERENCE_BACKUP_FILE_ID).trim();
+    if (!fileId) { if (statusNode) statusNode.textContent = "شناسه فایل لازم است."; return; }
+    try {
+      area.hidden = false;
+      if (statusNode) statusNode.textContent = "در حال آماده‌سازی تأیید مالک...";
+      const ownerChallenge = await AcademyDB.createOwnerChallenge("ownerChange");
+      await ensureGoogleIdentityScript();
+      googleButton.innerHTML = "";
+      window.google.accounts.id.initialize({
+        client_id: GOOGLE_OAUTH_CLIENT_ID,
+        nonce: ownerChallenge.nonce,
+        callback: async (response) => {
+          try {
+            if (statusNode) statusNode.textContent = "در حال بازسازی سرور از فایل پشتیبان...";
+            const result = await AcademyDB.ownerRebuildServerFromDrive({
+              idToken: response.credential,
+              challengeId: ownerChallenge.challengeId,
+              fileId
+            });
+            if (statusNode) {
+              statusNode.style.color = "#16834c";
+              statusNode.textContent = result?.message || "بازسازی سرور انجام شد. دستگاه‌ها می‌توانند از سرور دریافت کنند.";
+            }
+            alert("بازسازی سرور انجام شد.");
+          } catch (err) {
+            if (statusNode) { statusNode.style.color = "#b42318"; statusNode.textContent = err.message || String(err); }
+          }
+        }
+      });
+      window.google.accounts.id.renderButton(googleButton, { theme: "outline", size: "large", text: "signin_with", shape: "rectangular" });
+      if (statusNode) statusNode.textContent = "با حساب مالک گوگل وارد شوید.";
+    } catch (error) {
+      if (statusNode) { statusNode.style.color = "#b42318"; statusNode.textContent = error.message || String(error); }
+    }
+  });
+
+
   const syncStatus = host.querySelector("#syncStatus");
   const syncSummary = host.querySelector("#syncQueueSummary");
   const syncRunButton = host.querySelector("#runSyncNow");
@@ -4658,6 +4821,7 @@ async function renderBackup(host) {
       await logAction("ادغام اطلاعات از فایل پشتیبان", pendingBackup.createdAt || "");
       pendingBackup = null; pendingFile = null; pendingStats = null;
       message.style.color = "#16834c"; message.textContent = "بازیابی با موفقیت انجام شد؛ اطلاعات قبلی دستگاه و حساب‌های موجود حفظ شدند.";
+      try { await AcademyDB.setSyncMeta("dataSourceReady", true); await AcademyDB.setSyncMeta("clientAppVersion", APP_VERSION); await AcademyDB.setSyncMeta("dataGeneration", DATA_GENERATION); } catch (_) {}
       alert(`به‌روزرسانی انجام شد.\nاطلاعات جدید: ${stats.added + stats.userAdded}\nاطلاعات به‌روزشده: ${stats.updated}\nتعارض حساب کاربری: ${stats.userConflicts}\nاطلاعات محلی دستگاه حفظ شد.`);
       renderApp();
     } catch (error) {

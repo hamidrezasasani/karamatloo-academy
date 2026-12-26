@@ -1094,6 +1094,18 @@ const AcademyDB = (() => {
     return callSyncApi({ action: "managerAuth.status" }, endpointOverride);
   }
 
+  /** خواندن salt/hash/uid مدیر از سرور (بدون تغییر پروتکل احراز هویت). */
+  async function fetchManagerCredentials(username, endpointOverride) {
+    const endpoint = validateSyncEndpoint(endpointOverride || await getSyncEndpoint());
+    const uname = String(username || "").trim().toLowerCase();
+    if (!uname) throw new Error("نام کاربری نامعتبر است.");
+    const creds = await callSyncApi({ action: "managerAuth.getCredentials", username: uname }, endpoint);
+    if (!creds || creds.ok !== true) {
+      throw new Error(creds?.error || "دریافت اطلاعات ورود مدیر از سرور ناموفق بود.");
+    }
+    return creds;
+  }
+
   async function putLocalUser(user) {
     const db = await open();
     return new Promise((resolve, reject) => {
@@ -1130,13 +1142,19 @@ const AcademyDB = (() => {
 
     try {
       const creds = await callSyncApi({ action: "managerAuth.getCredentials", username }, endpoint);
-      if (creds && creds.ok && creds.hash && creds.salt) {
+      if (creds && creds.ok && creds.hash && creds.salt && creds.uid) {
+        // همیشه شناسه سرور را مبنا قرار بده تا mismatch با حساب سرور پیش نیاید
+        let changed = false;
         if (String(creds.hash).toLowerCase() !== String(user.hash).toLowerCase()) {
           user.hash = String(creds.hash);
           user.salt = String(creds.salt);
-          user.uid = String(creds.uid);
-          await putLocalUser(user);
+          changed = true;
         }
+        if (String(creds.uid) !== String(user.uid)) {
+          user.uid = String(creds.uid);
+          changed = true;
+        }
+        if (changed) await putLocalUser(user);
       }
     } catch (e) {
       console.warn("getCredentials failed, continuing with local hash:", e);
@@ -1172,6 +1190,21 @@ const AcademyDB = (() => {
       throw new Error("چالش یک‌بارمصرف مالک از سرور معتبر دریافت نشد.");
     }
     return challenge;
+  }
+
+  async function ownerRebuildServerFromDrive({ idToken, challengeId, fileId }, endpointOverride) {
+    const endpoint = validateSyncEndpoint(endpointOverride || await getSyncEndpoint());
+    if (!idToken || !challengeId || !fileId) throw new Error("توکن مالک، چالش یا شناسه فایل ناقص است.");
+    const result = await callSyncApi({
+      action: "managerAuth.ownerRebuildFromDrive",
+      idToken: String(idToken),
+      challengeId: String(challengeId),
+      fileId: String(fileId).trim()
+    }, endpoint);
+    if (!result || result.ok !== true) {
+      throw new Error(result?.error || result?.message || "بازسازی سرور ناموفق بود.");
+    }
+    return result;
   }
 
   async function ownerSetManager(action, idToken, user, challengeId, endpointOverride) {
@@ -1654,7 +1687,8 @@ const AcademyDB = (() => {
       req.onsuccess = () => {
         const cursor = req.result;
         if (!cursor) return;
-        if (!["endpoint", "deviceId"].includes(String(cursor.key))) cursor.delete();
+        // endpoint/deviceId و پرچم انتخاب منبع داده حفظ می‌شوند
+        if (!["endpoint", "deviceId", "dataSourceReady", "clientAppVersion"].includes(String(cursor.key))) cursor.delete();
         cursor.continue();
       };
       req.onerror = () => { try { tx.abort(); } catch (_) {} };
@@ -1702,7 +1736,9 @@ const AcademyDB = (() => {
     getManagerSession,
     clearManagerSession,
     getManagerAuthStatus,
+    fetchManagerCredentials,
     managerLogin,
+    ownerRebuildServerFromDrive,
     ownerSetManager,
     createOwnerChallenge,
     managerLogout,
