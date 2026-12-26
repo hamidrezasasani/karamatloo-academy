@@ -1192,6 +1192,21 @@ const AcademyDB = (() => {
     return challenge;
   }
 
+  async function ownerRebuildServerFromDrive({ idToken, challengeId, fileId }, endpointOverride) {
+    const endpoint = validateSyncEndpoint(endpointOverride || await getSyncEndpoint());
+    if (!idToken || !challengeId || !fileId) throw new Error("توکن مالک، چالش یا شناسه فایل ناقص است.");
+    const result = await callSyncApi({
+      action: "managerAuth.ownerRebuildFromDrive",
+      idToken: String(idToken),
+      challengeId: String(challengeId),
+      fileId: String(fileId).trim()
+    }, endpoint);
+    if (!result || result.ok !== true) {
+      throw new Error(result?.error || result?.message || "بازسازی سرور ناموفق بود.");
+    }
+    return result;
+  }
+
   async function ownerSetManager(action, idToken, user, challengeId, endpointOverride) {
     if (!["ownerBootstrap", "ownerChange"].includes(action)) throw new Error("عملیات مالک نامعتبر است.");
     if (!idToken || !/^[a-f0-9]{64}$/i.test(String(challengeId || "")) || !user || !user.uid || !user.username || !user.salt || !user.hash) {
@@ -1672,7 +1687,8 @@ const AcademyDB = (() => {
       req.onsuccess = () => {
         const cursor = req.result;
         if (!cursor) return;
-        if (!["endpoint", "deviceId"].includes(String(cursor.key))) cursor.delete();
+        // endpoint/deviceId و پرچم انتخاب منبع داده حفظ می‌شوند
+        if (!["endpoint", "deviceId", "dataSourceReady", "clientAppVersion"].includes(String(cursor.key))) cursor.delete();
         cursor.continue();
       };
       req.onerror = () => { try { tx.abort(); } catch (_) {} };
@@ -1722,6 +1738,7 @@ const AcademyDB = (() => {
     getManagerAuthStatus,
     fetchManagerCredentials,
     managerLogin,
+    ownerRebuildServerFromDrive,
     ownerSetManager,
     createOwnerChallenge,
     managerLogout,
