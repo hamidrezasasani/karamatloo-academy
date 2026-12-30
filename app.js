@@ -805,7 +805,7 @@ async function ensureDataGenerationReady(forceRetry = false) {
 
 
 async function runAutomaticSync() {
-  if (generationMigrationState) return; // تا پایان مهاجرت نسل، همگام‌سازی عادی اجرا نشود
+  if (generationMigrationState) return;
   if (automaticSyncBusy || !currentUser || currentUser.role !== "admin" || !navigator.onLine) return;
   try {
     const sourceReady = await AcademyDB.getSyncMeta("dataSourceReady");
@@ -853,7 +853,6 @@ async function runAutomaticSync() {
     const endpoint = await AcademyDB.getSyncEndpoint();
     if (!endpoint) return;
     const result = await AcademyDB.syncNow();
-      try { window.dispatchEvent(new CustomEvent("academy-sync-complete", { detail: result })); } catch (_) {}
     const queue = await AcademyDB.getSyncQueueSummary();
     const statusNode = document.querySelector("#syncStatus");
     const summaryNode = document.querySelector("#syncQueueSummary");
@@ -864,7 +863,7 @@ async function runAutomaticSync() {
   } catch (error) {
     console.warn("Automatic sync deferred; local changes remain queued.", error);
     const statusNode = document.querySelector("#syncStatus");
-   if (statusNode) statusNode.textContent = `همگام‌سازی خودکار فعلاً انجام نشد؛ پس از آماده‌شدن برنامه دوباره تلاش می‌شود. ${String(error?.message || error)}`;
+    if (statusNode) statusNode.textContent = `همگام‌سازی خودکار فعلاً انجام نشد؛ پس از آماده‌شدن برنامه دوباره تلاش می‌شود. ${String(error?.message || error)}`;
     window.dispatchEvent(new CustomEvent("academy-sync-error", { detail: { message: String(error?.message || error) } }));
     updateSyncStatusDot();
   } finally { automaticSyncBusy = false; updateSyncStatusDot(); }
@@ -1132,6 +1131,13 @@ function formatSyncTimeFa(iso) {
   }
 }
 
+function formatSyncTimeFa(iso) {
+  if (!iso) return "هرگز";
+  const t = Date.parse(String(iso));
+  if (!Number.isFinite(t)) return String(iso);
+  try { return new Date(t).toLocaleString("fa-IR", { dateStyle: "medium", timeStyle: "medium" }); }
+  catch (_) { return String(iso); }
+}
 async function updateSyncStatusDot() {
   const dot = document.getElementById("syncStatusDot");
   if (!dot) return;
