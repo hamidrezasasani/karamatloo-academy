@@ -1,7 +1,7 @@
 /* IndexedDB layer. Database name and existing stores are preserved across upgrades. */
 const AcademyDB = (() => {
   const DB_NAME = "KaramatlooVolleyballAcademy";
-  const DB_VERSION = 9;
+  const DB_VERSION = 10;
   const DEFAULT_SYNC_ENDPOINT = "https://script.google.com/macros/s/AKfycby0m3545EE6UnXxCX31hkbajmqX5zz2nbEICddtzItELQGueMru0v1T7XVAGvmV_Q1e2Q/exec";
   let dbPromise;
   let volatileManagerSession = null;
@@ -33,6 +33,15 @@ const AcademyDB = (() => {
           if (!outbox.indexNames.contains("storeUid")) outbox.createIndex("storeUid", ["store", "uid"]);
         }
         if (!db.objectStoreNames.contains("syncMeta")) db.createObjectStore("syncMeta", { keyPath: "key" });
+        if (!db.objectStoreNames.contains("syncTrail")) {
+          const trail = db.createObjectStore("syncTrail", { keyPath: "id", autoIncrement: true });
+          trail.createIndex("eventId", "eventId", { unique: false });
+          trail.createIndex("updatedAt", "updatedAt");
+        } else {
+          const trail = tx.objectStore("syncTrail");
+          if (!trail.indexNames.contains("eventId")) trail.createIndex("eventId", "eventId", { unique: false });
+          if (!trail.indexNames.contains("updatedAt")) trail.createIndex("updatedAt", "updatedAt");
+        }
         if (db.objectStoreNames.contains("syncOutbox")) {
           const outboxCursor = tx.objectStore("syncOutbox").openCursor();
           outboxCursor.onsuccess = () => {
@@ -277,6 +286,84 @@ const AcademyDB = (() => {
 
   function makeEventId() { return makeUid(); }
 
+
+  const STORE_LABELS_FA = Object.freeze({
+    students: "هنرجو", courses: "دوره", venues: "سالن", shifts: "شیفت", sessions: "جلسه",
+    enrollments: "ثبت‌نام", attendance: "حضور و غیاب", financeCharges: "صورتحساب",
+    payments: "پرداخت", expenses: "هزینه", audit: "گزارش فعالیت", settings: "تنظیمات"
+  });
+  function trailSubjectLabel_(store, payload, operation) {
+    const p = payload || {};
+    const storeFa = STORE_LABELS_FA[store] || store;
+    const opFa = operation === "delete" ? "حذف" : "ثبت/ویرایش";
+    const name = [p.firstName, p.lastName].filter(Boolean).join(" ") || p.displayName || p.name || p.title || p.code || p.month || (p.amount != null ? String(p.amount) : "") || String(p.uid || "").slice(0, 8);
+    return opFa + " " + storeFa + (name ? " · " + name : "");
+  }
+  function writeTrailInTransaction_(tx, entry) {
+    if (!tx.db.objectStoreNames.contains("syncTrail")) return;
+    tx.objectStore("syncTrail").add(entry);
+  }
+  async function upsertSyncTrail(patch) {
+    if (!patch || !patch.eventId) return;
+    const db = await open();
+    if (!db.objectStoreNames.contains("syncTrail")) return;
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(["syncTrail"], "readwrite");
+      const store = tx.objectStore("syncTrail");
+      const req = store.index("eventId").getAll(String(patch.eventId));
+      req.onsuccess = () => {
+        const rows = req.result || [];
+        const now = new Date().toISOString();
+        if (rows.length) {
+          const row = rows.sort((a, b) => Number(b.id) - Number(a.id))[0];
+          store.put(Object.assign({}, row, patch, { stages: Object.assign({}, row.stages || {}, patch.stages || {}), updatedAt: now }));
+        } else {
+          store.add({
+            eventId: String(patch.eventId), store: patch.store || "", uid: patch.uid || "", operation: patch.operation || "",
+            label: patch.label || "", direction: patch.direction || "out", stages: patch.stages || {}, status: patch.status || "",
+            detail: patch.detail || "", createdAt: now, updatedAt: now
+          });
+        }
+        const allReq = store.getAll();
+        allReq.onsuccess = () => {
+          const all = (allReq.result || []).sort((a, b) => Number(a.id) - Number(b.id));
+          const overflow = all.length - 400;
+          if (overflow > 0) for (let i = 0; i < overflow; i++) store.delete(all[i].id);
+        };
+      };
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+  async function getSyncTrail(limit = 120) {
+    const db = await open();
+    if (!db.objectStoreNames.contains("syncTrail")) return [];
+    const rows = await request("syncTrail", "readonly", s => s.getAll());
+    return (rows || []).sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""))).slice(0, limit);
+  }
+  async function rebuildSyncTrailFromOutbox() {
+    const rows = await request("syncOutbox", "readonly", s => s.getAll());
+    const sorted = (rows || []).sort((a, b) => Number(b.id) - Number(a.id)).slice(0, 200);
+    for (const row of sorted) {
+      const st = String(row.status || "");
+      const stages = {
+        onDevice: true, queued: true,
+        sentToServer: ["accepted", "conflict", "superseded", "resolved"].includes(st) || (st === "pending" && Number(row.attempts) > 0),
+        appliedOnServer: st === "accepted", appliedOnThisDevice: true,
+        appliedOnOtherDevices: st === "accepted" ? "unknown" : "no"
+      };
+      if (st === "pending") { stages.sentToServer = Number(row.attempts) > 0; stages.appliedOnServer = false; }
+      if (st === "conflict" || st === "blocked" || st === "superseded") { stages.sentToServer = true; stages.appliedOnServer = false; }
+      await upsertSyncTrail({
+        eventId: row.eventId, store: row.store, uid: row.uid, operation: row.operation,
+        label: trailSubjectLabel_(row.store, row.payload, row.operation), direction: "out", stages, status: st,
+        detail: row.lastError || row.supersededReason || "", acceptedAt: row.acceptedAt || "", createdAt: row.createdAt || ""
+      });
+    }
+    return sorted.length;
+  }
+
   function enqueueInTransaction(tx, storeName, record, operation) {
     if (generationMigrationLock) return;
     if (!SYNCABLE_STORES.has(storeName) || !record || !record.uid) return;
@@ -304,9 +391,10 @@ const AcademyDB = (() => {
 
       const addEvent = () => {
         if (generationMigrationLock) return;
-
+        const eventId = makeEventId();
+        const createdAt = new Date().toISOString();
         tx.objectStore("syncOutbox").add({
-          eventId: makeEventId(),
+          eventId,
           store: storeName,
           uid: String(record.uid),
           operation,
@@ -314,9 +402,21 @@ const AcademyDB = (() => {
           payload,
           status: blocked ? "blocked" : "pending",
           lastError: blocked ? "local_relation_uid_missing" : "",
-          createdAt: new Date().toISOString(),
+          createdAt,
           attempts: 0
         });
+        try {
+          if (tx.db.objectStoreNames.contains("syncTrail")) {
+            writeTrailInTransaction_(tx, {
+              eventId, store: storeName, uid: String(record.uid), operation,
+              label: trailSubjectLabel_(storeName, payload, operation), direction: "out",
+              stages: { onDevice: true, queued: true, sentToServer: false, appliedOnServer: false, appliedOnThisDevice: true, appliedOnOtherDevices: "no" },
+              status: blocked ? "blocked" : "pending",
+              detail: blocked ? "ارجاع محلی ناقص — ارسال متوقف" : "در صف ارسال این دستگاه",
+              createdAt, updatedAt: createdAt
+            });
+          }
+        } catch (_) {}
       };
 
       if (blocked) {
@@ -724,7 +824,18 @@ const AcademyDB = (() => {
           }
         };
       }
-      tx.oncomplete = () => resolve(changed);
+      tx.oncomplete = () => {
+        versionRows.forEach(version => {
+          void upsertSyncTrail({
+            eventId: version.eventId, store: version.store, uid: version.uid,
+            stages: { onDevice: true, queued: true, sentToServer: true, appliedOnServer: true, appliedOnThisDevice: true, appliedOnOtherDevices: "unknown" },
+            status: "accepted",
+            detail: "روی سرور پذیرفته شد و در change_log ثبت شد. دستگاه‌های دیگر در همگام‌سازی بعدی می‌گیرند.",
+            acceptedAt: new Date().toISOString()
+          });
+        });
+        resolve(changed);
+      };
       tx.onerror = () => reject(tx.error || new Error("ثبت تأیید سرور ناموفق بود."));
       tx.onabort = () => reject(tx.error || new Error("ثبت تأیید سرور لغو شد."));
     });
@@ -760,7 +871,18 @@ const AcademyDB = (() => {
           changed++;
         };
       });
-      tx.oncomplete = () => resolve(changed);
+      tx.oncomplete = () => {
+        eventIds.forEach(eventId => {
+          const detail = detailsByEventId[String(eventId)] || null;
+          void upsertSyncTrail({
+            eventId,
+            stages: { onDevice: true, queued: true, sentToServer: true, appliedOnServer: false, appliedOnThisDevice: true, appliedOnOtherDevices: "no" },
+            status: "superseded",
+            detail: (detail && detail.reason) || "سرور نسخه جدیدتری داشت؛ این تغییر روی سرور اعمال نشد"
+          });
+        });
+        resolve(changed);
+      };
       tx.onerror = () => reject(tx.error || new Error("ثبت تغییر قدیمی در صف ناموفق بود."));
       tx.onabort = () => reject(tx.error || new Error("ثبت تغییر قدیمی لغو شد."));
     });
@@ -876,7 +998,17 @@ const AcademyDB = (() => {
         const req = store.index("eventId").get(eventId);
         req.onsuccess = () => { if (req.result) { req.result.status = "conflict"; req.result.conflictAt = new Date().toISOString(); store.put(req.result); changed++; } };
       });
-      tx.oncomplete = () => resolve(changed);
+      tx.oncomplete = () => {
+        eventIds.forEach(eventId => {
+          void upsertSyncTrail({
+            eventId,
+            stages: { onDevice: true, queued: true, sentToServer: true, appliedOnServer: false, appliedOnThisDevice: true, appliedOnOtherDevices: "no" },
+            status: "conflict",
+            detail: "سرور تعارض ثبت کرد؛ روی سرور اعمال نشد تا حل شود"
+          });
+        });
+        resolve(changed);
+      };
       tx.onerror = () => reject(tx.error || new Error("ثبت تعارض ناموفق بود."));
       tx.onabort = () => reject(tx.error || new Error("ثبت تعارض لغو شد."));
     });
@@ -1043,7 +1175,21 @@ const AcademyDB = (() => {
         };
         next();
       };
-      tx.oncomplete = () => resolve({ applied, skippedOwn, conflicts, cursor });
+      tx.oncomplete = () => {
+        (events || []).forEach(event => {
+          if (!event || !event.eventId) return;
+          void upsertSyncTrail({
+            eventId: event.eventId, store: event.store, uid: event.uid, operation: event.operation,
+            label: trailSubjectLabel_(event.store, event.payload || event, event.operation),
+            direction: "in",
+            stages: { onDevice: false, queued: false, sentToServer: true, appliedOnServer: true, appliedOnThisDevice: true, appliedOnOtherDevices: "unknown" },
+            status: "pulled",
+            detail: "از سرور دریافت و روی این دستگاه اعمال شد",
+            serverSeq: event.seq
+          });
+        });
+        resolve({ applied, skippedOwn, conflicts, cursor });
+      };
       tx.onerror = (errorEvent) => {
         const failedRequest = errorEvent.target;
         console.error("ACADEMY_IDB_TRANSACTION_ERROR", {
@@ -1722,6 +1868,8 @@ const AcademyDB = (() => {
     markSyncAccepted,
     markSyncConflicts,
     getSyncQueueSummary,
+    getSyncTrail,
+    rebuildSyncTrailFromOutbox,
     getSyncConflictEvents,
     getSyncConflictDetails,
     resolveSyncConflict,
@@ -1754,7 +1902,7 @@ const AcademyDB = (() => {
       if (!record.uid && record.id != null) { const old = await request(name, "readonly", s => s.get(record.id)); if (old?.uid) record.uid = old.uid; }
       if (!record.uid) record.uid = makeUid();
       record._syncUpdatedAt = new Date().toISOString();
-      return runTransaction(db, [...new Set([name, ...SYNCABLE_STORES, "syncOutbox"])], "readwrite", tx => {
+      return runTransaction(db, [...new Set([name, ...SYNCABLE_STORES, "syncOutbox", "syncTrail"])], "readwrite", tx => {
         const req = tx.objectStore(name).put(record);
         req.onsuccess = () => { record.id = req.result; enqueueInTransaction(tx, name, record, "upsert"); };
         return record;
@@ -1766,7 +1914,7 @@ const AcademyDB = (() => {
     add: async (name, value) => {
       const db = await open();
       const record = { ...value, uid: value.uid || makeUid(), _syncUpdatedAt: new Date().toISOString() };
-      return runTransaction(db, [...new Set([name, ...SYNCABLE_STORES, "syncOutbox"])], "readwrite", tx => {
+      return runTransaction(db, [...new Set([name, ...SYNCABLE_STORES, "syncOutbox", "syncTrail"])], "readwrite", tx => {
         const req = tx.objectStore(name).add(record);
         req.onsuccess = () => { record.id = req.result; enqueueInTransaction(tx, name, record, "upsert"); };
         return record;
@@ -1778,7 +1926,7 @@ const AcademyDB = (() => {
     delete: async (name, key) => {
       const db = await open();
       return new Promise((resolve, reject) => {
-        const tx = db.transaction([...new Set([name, ...SYNCABLE_STORES, "syncOutbox"])], "readwrite");
+        const tx = db.transaction([...new Set([name, ...SYNCABLE_STORES, "syncOutbox", "syncTrail"])], "readwrite");
         const store = tx.objectStore(name);
         const getReq = store.get(key);
         let existed = false;

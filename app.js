@@ -38,7 +38,7 @@ if(typeof MutationObserver!=="undefined"){
   window.visualViewport?.addEventListener("scroll", update);
 })();
 
-const APP_VERSION = "3.1.2";
+const APP_VERSION = "3.1.0";
 window.KARAMATLOO_APP_VERSION = APP_VERSION;
 /** نسل داده عملیاتی. با تغییر این مقدار، دستگاه‌های نسخه جدید یک‌بار داده محلی ناسازگار را کنار می‌گذارند و Snapshot سرور را می‌گیرند. */
 const DATA_GENERATION = 3;
@@ -1362,6 +1362,84 @@ async function ensureMonthlyTuitionCharges() {
   return created;
 }
 
+
+async function renderSyncTrail(host) {
+  const stageLabel = (stages = {}, key) => {
+    const v = stages[key];
+    if (v === true) return "بله";
+    if (v === false || v === "no") return "خیر";
+    if (v === "unknown") return "نامشخص";
+    return "—";
+  };
+  const statusFa = (s) => ({
+    pending: "در صف ارسال", blocked: "متوقف (ارجاع ناقص)", accepted: "روی سرور پذیرفته شد",
+    conflict: "تعارض — روی سرور اعمال نشد", superseded: "با نسخه جدیدتر سرور جایگزین شد",
+    resolved: "تعارض حل شد", pulled: "از سرور روی این دستگاه اعمال شد"
+  }[s] || s || "—");
+
+  host.innerHTML = `
+    <div class="page-heading">
+      <div><h2>مسیر تغییرات</h2><div class="muted-note">از این دستگاه تا سرور — و دریافت از سرور روی این دستگاه</div></div>
+      <button type="button" class="back-button" id="syncTrailBack">بازگشت</button>
+    </div>
+    <section class="panel">
+      <p class="muted-note">برای هر تغییر می‌بینید آیا روی دستگاه ثبت شده، در صف است، به سرور رسیده و روی سرور اعمال شده. وضعیت دستگاه‌های دیگر فقط بعد از همگام‌سازی آن‌ها مشخص می‌شود.</p>
+      <div class="button-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+        <button type="button" class="secondary-button" id="syncTrailRefresh">تازه‌سازی</button>
+        <button type="button" class="secondary-button" id="syncTrailRebuild">بازسازی از صف این دستگاه</button>
+        <button type="button" class="secondary-button" id="syncTrailOpenStatus">وضعیت همگام‌سازی</button>
+      </div>
+      <div id="syncTrailList" class="record-list" style="margin-top:12px"><p class="muted-note">در حال بارگذاری...</p></div>
+    </section>`;
+  host.querySelector("#syncTrailBack").addEventListener("click", () => { currentPage = "syncStatus"; renderApp(); });
+  host.querySelector("#syncTrailOpenStatus").addEventListener("click", () => { currentPage = "syncStatus"; renderApp(); });
+  const list = host.querySelector("#syncTrailList");
+  const paint = async () => {
+    try {
+      let rows = await AcademyDB.getSyncTrail(150);
+      if (!rows.length) {
+        await AcademyDB.rebuildSyncTrailFromOutbox();
+        rows = await AcademyDB.getSyncTrail(150);
+      }
+      if (!rows.length) {
+        list.innerHTML = `<p class="empty-state">هنوز مسیری ثبت نشده. پس از ثبت تغییر و همگام‌سازی، اینجا پر می‌شود.</p>`;
+        return;
+      }
+      list.innerHTML = rows.map(row => {
+        const st = row.stages || {};
+        const dir = row.direction === "in" ? "ورود از سرور" : "خروج از این دستگاه";
+        const when = String(row.updatedAt || row.createdAt || "").replace("T", " ").slice(0, 19);
+        return `<article class="record-row" style="flex-direction:column;align-items:stretch;gap:6px">
+          <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <strong>${escapeHtml(row.label || row.store || "تغییر")}</strong>
+            <span class="status">${escapeHtml(statusFa(row.status))}</span>
+          </div>
+          <small class="muted-note">${escapeHtml(dir)} · ${escapeHtml(when)}</small>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;font-size:.9em">
+            <span>روی این دستگاه ثبت شد: <strong>${stageLabel(st,"onDevice")}</strong></span>
+            <span>در صف ارسال: <strong>${stageLabel(st,"queued")}</strong></span>
+            <span>به سرور ارسال شد: <strong>${stageLabel(st,"sentToServer")}</strong></span>
+            <span>روی سرور اعمال شد: <strong>${stageLabel(st,"appliedOnServer")}</strong></span>
+            <span>روی این دستگاه از سرور: <strong>${stageLabel(st,"appliedOnThisDevice")}</strong></span>
+            <span>روی دستگاه‌های دیگر: <strong>${stageLabel(st,"appliedOnOtherDevices")}</strong></span>
+          </div>
+          ${row.detail ? `<small class="muted-note">${escapeHtml(row.detail)}</small>` : ""}
+          <small class="muted-note" dir="ltr">${escapeHtml(String(row.store||""))} · ${escapeHtml(String(row.operation||""))} · ${escapeHtml(String(row.eventId||"").slice(0,12))}…</small>
+        </article>`;
+      }).join("");
+    } catch (error) {
+      list.innerHTML = `<p class="form-error">${escapeHtml(error.message || String(error))}</p>`;
+    }
+  };
+  host.querySelector("#syncTrailRefresh").addEventListener("click", paint);
+  host.querySelector("#syncTrailRebuild").addEventListener("click", async () => {
+    list.innerHTML = `<p class="muted-note">در حال بازسازی از صف...</p>`;
+    try { await AcademyDB.rebuildSyncTrailFromOutbox(); await paint(); }
+    catch (e) { list.innerHTML = `<p class="form-error">${escapeHtml(e.message || String(e))}</p>`; }
+  });
+  await paint();
+}
+
 async function renderSyncStatus(host) {
   host.innerHTML = `
     <div class="page-heading">
@@ -1382,11 +1460,13 @@ async function renderSyncStatus(host) {
         <button type="button" class="primary-button" id="syncStatusRefresh">به‌روزرسانی آمار</button>
         <button type="button" class="secondary-button" id="syncStatusRun">همگام‌سازی اکنون</button>
         <button type="button" class="secondary-button" id="syncStatusOpenBackup">رفتن به تنظیمات همگام‌سازی</button>
+        <button type="button" class="secondary-button" id="syncStatusOpenTrail">مسیر تغییرات (رهگیری)</button>
       </div>
       <p class="muted-note" id="syncStatusLast" role="status" style="margin-top:12px">هنوز گزارشی در این صفحه ثبت نشده است.</p>
     </section>`;
   host.querySelector("#syncStatusBack").addEventListener("click", () => { currentPage = "home"; renderApp(); });
   host.querySelector("#syncStatusOpenBackup").addEventListener("click", () => { currentPage = "backup"; renderApp(); });
+  host.querySelector("#syncStatusOpenTrail")?.addEventListener("click", () => { currentPage = "syncTrail"; renderApp(); });
   const state = host.querySelector("#syncLiveState");
   const message = host.querySelector("#syncLiveMessage");
   const freshness = host.querySelector("#syncFreshnessBox");
@@ -1501,8 +1581,12 @@ async function renderPage() {
   const host = document.getElementById("pageContent");
   // Keep support and sync-status screens responsive; monthly billing work is not needed there.
   let monthlyChargeWarning="";
-  if (currentPage !== "backup" && currentPage !== "syncStatus") {
+  if (currentPage !== "backup" && currentPage !== "syncStatus" && currentPage !== "syncTrail") {
     try{await ensureMonthlyTuitionCharges();}catch(error){monthlyChargeWarning=error?.message||"صدور خودکار صورتحساب ماهانه انجام نشد.";console.error("Monthly invoice generation failed:",error);}
+  }
+  if (currentPage === "syncTrail") {
+    await renderSyncTrail(host);
+    return;
   }
   if (currentPage === "syncStatus") {
     await renderSyncStatus(host);
